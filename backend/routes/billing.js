@@ -27,6 +27,7 @@ const { userCanAccessProject } = require("./projects");
 const { requireModule } = require("../orgModules");
 const r2 = require("../db/r2");
 const { notifyProject } = require("../notify");
+const { formatDateTime, formatDate } = require("../dateFormat");
 
 const router = express.Router();
 
@@ -1011,9 +1012,9 @@ function renderPayAppPdfBuffer(payApp, project) {
     doc.fontSize(11).fillColor("#333333").text(project.name);
     if (project.clientOrgName) doc.text(project.clientOrgName);
     doc.fontSize(9).fillColor("#6b7280").text(
-      `Period: ${payApp.periodStart ? new Date(payApp.periodStart).toLocaleDateString() : "?"} – ${payApp.periodEnd ? new Date(payApp.periodEnd).toLocaleDateString() : "?"}   ·   Status: ${payApp.status}   ·   Retention: ${payApp.retentionPercent}%`
+      `Period: ${payApp.periodStart ? formatDate(payApp.periodStart) : "?"} – ${payApp.periodEnd ? formatDate(payApp.periodEnd) : "?"}   ·   Status: ${payApp.status}   ·   Retention: ${payApp.retentionPercent}%`
     );
-    doc.fontSize(9).fillColor("#6b7280").text(`Generated ${new Date().toLocaleString()}`);
+    doc.fontSize(9).fillColor("#6b7280").text(`Generated ${formatDateTime(new Date())}`);
     doc.moveDown(0.8);
     doc.strokeColor("#E2E1DA").moveTo(doc.x, doc.y).lineTo(doc.page.width - doc.page.margins.right, doc.y).stroke();
     doc.moveDown(0.6);

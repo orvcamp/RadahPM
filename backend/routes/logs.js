@@ -20,6 +20,7 @@ const { requireAuth, requireRole, isInternal } = require("../middleware/auth");
 const { userCanAccessProject, resourceProjectId } = require("./projects");
 const { requireModule } = require("../orgModules");
 const { notifyUser } = require("../notify");
+const { formatDate } = require("../dateFormat");
 
 const router = express.Router();
 
@@ -183,7 +184,7 @@ router.post(
           actorName: req.user.fullName,
           type: "log.assigned",
           title: `${label} #${entry.entryNumber} assigned to you: ${entry.title}`,
-          body: entry.dueDate ? `Due ${new Date(entry.dueDate).toLocaleDateString()}.` : null,
+          body: entry.dueDate ? `Due ${formatDate(entry.dueDate)}.` : null,
           tab: "logs",
         });
       }
@@ -240,7 +241,7 @@ router.patch("/logs/:id", requireAuth, requireModule("logs"), requireRole("admin
         actorName: req.user.fullName,
         type: "log.assigned",
         title: `${label} #${entry.entryNumber} assigned to you: ${entry.title}`,
-        body: entry.dueDate ? `Due ${new Date(entry.dueDate).toLocaleDateString()}.` : null,
+        body: entry.dueDate ? `Due ${formatDate(entry.dueDate)}.` : null,
         tab: "logs",
       });
     }

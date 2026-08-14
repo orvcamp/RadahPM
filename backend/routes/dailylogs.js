@@ -22,6 +22,7 @@ const { userCanAccessProject, resourceProjectId } = require("./projects");
 const r2 = require("../db/r2");
 const mail = require("../mail");
 const sharp = require("sharp");
+const { formatDateTime, formatDate } = require("../dateFormat");
 const { notifyProject } = require("../notify");
 const { applyWeatherIfMissing } = require("../weather");
 const APP_NAME = process.env.APP_NAME || "MangoDoe";
@@ -341,7 +342,7 @@ router.post("/projects/:projectId/daily-logs", requireAuth, async (req, res) => 
       actorId: req.user.id,
       actorName: req.user.fullName,
       type: "dailylog.filed",
-      title: `Daily log filed for ${new Date(created.logDate).toLocaleDateString()}`,
+      title: `Daily log filed for ${formatDate(created.logDate)}`,
       body: `${req.user.fullName || "Someone"} filed a daily log.`,
       tab: "dailylogs",
     });
@@ -568,7 +569,7 @@ router.patch("/daily-logs/:id/publish", requireAuth, requireRole("admin", "staff
         actorId: req.user.id,
         actorName: req.user.fullName,
         type: "dailylog.published",
-        title: `Daily report published for ${new Date(logRow.log_date).toLocaleDateString()}`,
+        title: `Daily report published for ${formatDate(logRow.log_date)}`,
         body: `${req.user.fullName || "Radah"} published the daily report.`,
         tab: "dailylogs",
       });
@@ -737,7 +738,7 @@ function pdfLogHeader(doc, log, dateStr) {
   doc.moveDown(0.2);
   doc.fontSize(11).fillColor("#333333").text(dateStr);
   if (log.created_by_name) doc.fontSize(10).fillColor("#6b7280").text(`Logged by ${log.created_by_name}`);
-  doc.fontSize(9).fillColor("#6b7280").text(`Generated ${new Date().toLocaleString()}`);
+  doc.fontSize(9).fillColor("#6b7280").text(`Generated ${formatDateTime(new Date())}`);
   doc.moveDown(0.8);
   doc.strokeColor("#E2E1DA").moveTo(doc.x, doc.y).lineTo(doc.page.width - doc.page.margins.right, doc.y).stroke();
   doc.moveDown(0.6);
@@ -978,7 +979,7 @@ router.post(
         .join("\n");
 
       const esc = mail.escapeHtml;
-      const dateStr = new Date(log.log_date).toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+      const dateStr = new Date(log.log_date).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", year: "numeric", month: "long", day: "numeric" });
       const row = (label, val) =>
         val ? `<tr><td style="padding:6px 12px 6px 0;color:#6b7280;vertical-align:top;white-space:nowrap;">${esc(label)}</td><td style="padding:6px 0;">${esc(val).replace(/\n/g, "<br>")}</td></tr>` : "";
 

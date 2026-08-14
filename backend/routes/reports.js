@@ -26,6 +26,7 @@ const { requireAuth } = require("../middleware/auth");
 const { userCanAccessProject } = require("./projects");
 const { requireModule, getOrgModules } = require("../orgModules");
 const mail = require("../mail");
+const { formatDateTime, formatDate } = require("../dateFormat");
 
 const router = express.Router();
 
@@ -565,7 +566,7 @@ function pdfHeader(doc, project, title) {
   doc.moveDown(0.2);
   doc.fontSize(11).fillColor("#333333").text(project.name);
   if (project.clientOrgName) doc.text(project.clientOrgName);
-  doc.fontSize(9).fillColor("#6b7280").text(`Generated ${new Date().toLocaleString()}`);
+  doc.fontSize(9).fillColor("#6b7280").text(`Generated ${formatDateTime(new Date())}`);
   doc.moveDown(1);
   doc.strokeColor("#E2E1DA").moveTo(doc.x, doc.y).lineTo(doc.page.width - doc.page.margins.right, doc.y).stroke();
   doc.moveDown(0.8);
@@ -685,7 +686,7 @@ function renderPdf(res, type, project, data) {
     if (data.dailyLogs) {
       pdfSectionTitle(doc, "Daily Logs");
       pdfKeyValueRow(doc, "Total Logs", data.dailyLogs.total);
-      pdfKeyValueRow(doc, "Most Recent", data.dailyLogs.lastLogDate ? new Date(data.dailyLogs.lastLogDate).toLocaleDateString() : "—");
+      pdfKeyValueRow(doc, "Most Recent", data.dailyLogs.lastLogDate ? formatDate(data.dailyLogs.lastLogDate) : "—");
     }
 
     if (data.approvals) {
@@ -765,7 +766,7 @@ function renderPdf(res, type, project, data) {
         num: r.rfiNumber,
         subject: r.subject,
         status: r.status,
-        due: r.dueDate ? new Date(r.dueDate).toLocaleDateString() : "—",
+        due: r.dueDate ? formatDate(r.dueDate) : "—",
         assigned: r.assignedToName || "—",
       }))
     );
@@ -822,7 +823,7 @@ function renderPdf(res, type, project, data) {
         { key: "work", header: "Work Performed", width: 190 },
       ],
       data.logs.map((l) => ({
-        date: new Date(l.logDate).toLocaleDateString(),
+        date: formatDate(l.logDate),
         weather: l.weather || "—",
         crew: l.crewCount ?? "—",
         delay: l.weatherDelay ? "Yes" : "No",
@@ -919,7 +920,7 @@ function buildWorkbook(type, project, data) {
       rows.push(
         [],
         ["Daily Logs — Total", data.dailyLogs.total],
-        ["Daily Logs — Most Recent", data.dailyLogs.lastLogDate ? new Date(data.dailyLogs.lastLogDate).toLocaleDateString() : "—"]
+        ["Daily Logs — Most Recent", data.dailyLogs.lastLogDate ? formatDate(data.dailyLogs.lastLogDate) : "—"]
       );
     }
     if (data.approvals) {
@@ -1011,10 +1012,10 @@ function buildWorkbook(type, project, data) {
         num: r.rfiNumber,
         subject: r.subject,
         status: r.status,
-        due: r.dueDate ? new Date(r.dueDate).toLocaleDateString() : "",
+        due: r.dueDate ? formatDate(r.dueDate) : "",
         assigned: r.assignedToName || "",
         answered: r.answeredByName || "",
-        answeredAt: r.answeredAt ? new Date(r.answeredAt).toLocaleDateString() : "",
+        answeredAt: r.answeredAt ? formatDate(r.answeredAt) : "",
       });
     }
   }
@@ -1040,7 +1041,7 @@ function buildWorkbook(type, project, data) {
         spec: s.specSection || "",
         status: s.status,
         disposition: s.disposition || "",
-        due: s.dueDate ? new Date(s.dueDate).toLocaleDateString() : "",
+        due: s.dueDate ? formatDate(s.dueDate) : "",
         reviewed: s.reviewedByName || "",
       });
     }
@@ -1078,7 +1079,7 @@ function buildWorkbook(type, project, data) {
     styledHeader(logs, logs.getRow(1));
     for (const l of data.logs) {
       logs.addRow({
-        date: new Date(l.logDate).toLocaleDateString(),
+        date: formatDate(l.logDate),
         weather: l.weather || "",
         delay: l.weatherDelay ? "Yes" : "No",
         crew: l.crewCount ?? "",

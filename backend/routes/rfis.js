@@ -15,6 +15,7 @@ const pool = require("../db/pool");
 const { requireAuth, requireRole, isInternal } = require("../middleware/auth");
 const { userCanAccessProject, resourceProjectId } = require("./projects");
 const { requireModule } = require("../orgModules");
+const { formatDate } = require("../dateFormat");
 const { notifyProject } = require("../notify");
 const r2 = require("../db/r2");
 
@@ -182,7 +183,7 @@ router.post("/projects/:projectId/rfis", requireAuth, requireModule("rfis"), gua
       actorName: req.user.fullName,
       type: "rfi.raised",
       title: `RFI #${created.rfiNumber} raised: ${created.subject}`,
-      body: `${req.user.fullName || "Someone"} raised an RFI${created.dueDate ? ` (due ${new Date(created.dueDate).toLocaleDateString()})` : ""}.`,
+      body: `${req.user.fullName || "Someone"} raised an RFI${created.dueDate ? ` (due ${formatDate(created.dueDate)})` : ""}.`,
       tab: "rfis",
     });
     res.status(201).json({ rfi: created });
