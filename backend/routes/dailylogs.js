@@ -14,6 +14,8 @@
 
 const express = require("express");
 const crypto = require("crypto");
+const PDFDocument = require("pdfkit");
+const { PassThrough } = require("stream");
 const pool = require("../db/pool");
 const { requireAuth, requireRole, isInternal } = require("../middleware/auth");
 const { userCanAccessProject, resourceProjectId } = require("./projects");
@@ -723,6 +725,133 @@ router.delete("/daily-log-photos/:id", requireAuth, async (req, res) => {
 });
 
 // ============================================================
+// PDF export (pdfkit) — used to attach a copy of the log to the email,
+// not just the narrative HTML body. Same navy/gold palette as the report
+// PDFs in routes/reports.js, but its own lightweight helpers rather than
+// reusing reports.js's — those are built around stat tables and short
+// key/value pairs, while a daily log is mostly long free-text fields.
+// ============================================================
+function pdfLogHeader(doc, log, dateStr) {
+  doc.fontSize(18).fillColor("#0B1F3A").text(`Daily Log — ${log.project_name}`, { align: "left" });
+  doc.moveDown(0.2);
+  doc.fontSize(11).fillColor("#333333").text(dateStr);
+  if (log.created_by_name) doc.fontSize(10).fillColor("#6b7280").text(`Logged by ${log.created_by_name}`);
+  doc.fontSize(9).fillColor("#6b7280").text(`Generated ${new Date().toLocaleString()}`);
+  doc.moveDown(0.8);
+  doc.strokeColor("#E2E1DA").moveTo(doc.x, doc.y).lineTo(doc.page.width - doc.page.margins.right, doc.y).stroke();
+  doc.moveDown(0.6);
+  doc.fillColor("#000000");
+}
+
+function pdfLogSection(doc, label, value) {
+  if (!value) return;
+  if (doc.y > doc.page.height - doc.page.margins.bottom - 60) doc.addPage();
+  doc.fontSize(10).fillColor("#0B1F3A").font("Helvetica-Bold").text(label);
+  doc.fontSize(10).fillColor("#1a1a1a").font("Helvetica")
+    .text(String(value), { width: doc.page.width - doc.page.margins.left - doc.page.margins.right });
+  doc.moveDown(0.7);
+}
+
+function pdfLogTable(doc, columns, rows) {
+  const startX = doc.page.margins.left;
+  let y = doc.y;
+  const rowHeight = 18;
+  const tableWidth = columns.reduce((s, c) => s + c.width, 0);
+  doc.fontSize(9).fillColor("#ffffff");
+  doc.rect(startX, y, tableWidth, rowHeight).fill("#0B1F3A");
+  doc.fillColor("#ffffff");
+  let x = startX;
+  for (const c of columns) { doc.text(c.header, x + 4, y + 5, { width: c.width - 8 }); x += c.width; }
+  y += rowHeight;
+  doc.fillColor("#000000");
+  rows.forEach((row, i) => {
+    if (y + rowHeight > doc.page.height - doc.page.margins.bottom) { doc.addPage(); y = doc.page.margins.top; }
+    if (i % 2 === 1) { doc.rect(startX, y, tableWidth, rowHeight).fill("#F7F6F2"); doc.fillColor("#000000"); }
+    x = startX;
+    doc.fontSize(9).fillColor("#1a1a1a").font("Helvetica");
+    for (const c of columns) { doc.text(row[c.key] == null ? "—" : String(row[c.key]), x + 4, y + 5, { width: c.width - 8 }); x += c.width; }
+    y += rowHeight;
+  });
+  doc.y = y + 12;
+}
+
+/**
+ * Builds the daily log as a PDF Buffer, streamed via PassThrough (same
+ * pattern as routes/reports.js's renderPdfBuffer) — used for the email
+ * attachment. Never throws synchronously; rejects the returned promise on
+ * a pdfkit error, which the caller treats the same as any other
+ * best-effort failure in this route.
+ */
+function buildDailyLogPdfBuffer(log, dateStr, manpower, photoNames) {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ margin: 40, size: "LETTER" });
+    const stream = new PassThrough();
+    const chunks = [];
+    stream.on("data", (c) => chunks.push(c));
+    stream.on("end", () => resolve(Buffer.concat(chunks)));
+    stream.on("error", reject);
+    doc.pipe(stream);
+
+    try {
+      pdfLogHeader(doc, log, dateStr);
+
+      const weatherLine = [
+        log.weather, log.temperature,
+        [log.temp_high, log.temp_low].filter((x) => x != null).join("/"),
+        log.precipitation, log.wind,
+      ].filter(Boolean).join(", ");
+      if (weatherLine) pdfLogSection(doc, "Weather", weatherLine);
+      if (log.weather_delay) pdfLogSection(doc, "Weather Delay", "Yes");
+      const siteTimes = [log.time_on_site, log.time_off_site].filter(Boolean).join(" – ");
+      if (siteTimes) pdfLogSection(doc, "Time On / Off Site", siteTimes);
+
+      if (manpower.length > 0) {
+        doc.moveDown(0.2);
+        doc.fontSize(10).fillColor("#0B1F3A").font("Helvetica-Bold").text("Manpower");
+        doc.moveDown(0.3);
+        pdfLogTable(
+          doc,
+          [
+            { header: "Company", key: "company", width: 170 },
+            { header: "Trade", key: "trade", width: 140 },
+            { header: "Workers", key: "workers", width: 80 },
+            { header: "Hours", key: "hours", width: 80 },
+          ],
+          manpower.map((m) => ({
+            company: m.company, trade: m.trade, workers: m.workers,
+            hours: m.hours != null ? Number(m.hours) : null,
+          }))
+        );
+      }
+      if (log.crew_count != null) pdfLogSection(doc, "Crew Count", String(log.crew_count));
+
+      pdfLogSection(doc, "Work Performed", log.work_performed);
+      pdfLogSection(doc, "Planned Work (Look-Ahead)", log.planned_work);
+      pdfLogSection(doc, "Equipment On Site", log.equipment);
+      pdfLogSection(doc, "Deliveries Received", log.deliveries);
+      pdfLogSection(doc, "Visitors On Site", log.visitors);
+      pdfLogSection(doc, "Inspections", log.inspections);
+      pdfLogSection(doc, "Safety Incidents", log.safety_incidents);
+      pdfLogSection(doc, "Safety Observations", log.safety_observations);
+      pdfLogSection(doc, "Toolbox Talk / JHA", log.toolbox_talk);
+      pdfLogSection(doc, "Delays / Issues", log.delays);
+      pdfLogSection(doc, "Notes", log.notes);
+
+      if (photoNames.length > 0) {
+        pdfLogSection(
+          doc, "Photos & Attachments",
+          `${photoNames.length} file(s): ${photoNames.join(", ")} — see the links in this email to view or download.`
+        );
+      }
+
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+// ============================================================
 // EMAIL A DAILY LOG TO RECIPIENTS
 // POST /api/projects/:projectId/daily-logs/:logId/email
 // Any project member (guardProject enforces org + project access).
@@ -837,6 +966,12 @@ router.post(
         subject: `Daily Log — ${log.project_name} — ${dateStr}`,
         html,
         replyTo: req.user.email,
+        attachments: [
+          {
+            filename: `Daily Log - ${log.project_name} - ${String(log.log_date).slice(0, 10)}.pdf`.replace(/[/\\?%*:|"<>]/g, "-"),
+            content: await buildDailyLogPdfBuffer(log, dateStr, mpRes.rows, photoRes.rows.map((p) => p.file_name)),
+          },
+        ],
       });
 
       res.json({ message: `Daily log emailed to ${valid.length} recipient${valid.length === 1 ? "" : "s"}.` });
