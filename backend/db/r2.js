@@ -107,4 +107,19 @@ async function deleteObject(storageKey) {
   return client.send(command);
 }
 
-module.exports = { isConfigured, getUploadUrl, getDownloadUrl, getViewUrl, putObject, deleteObject };
+/**
+ * Fetch an object's raw bytes, server-side. Distinct from the presigned-URL
+ * functions above (which hand the browser direct access without bytes
+ * passing through this server) — this is for cases where the backend
+ * itself needs the actual file content, like embedding a photo into a
+ * generated PDF.
+ */
+async function getObjectBuffer(storageKey) {
+  const command = new GetObjectCommand({ Bucket: BUCKET, Key: storageKey });
+  const response = await client.send(command);
+  const chunks = [];
+  for await (const chunk of response.Body) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+module.exports = { isConfigured, getUploadUrl, getDownloadUrl, getViewUrl, getObjectBuffer, putObject, deleteObject };

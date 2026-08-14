@@ -21,6 +21,7 @@ const { requireAuth, requireRole, isInternal } = require("../middleware/auth");
 const { userCanAccessProject, resourceProjectId } = require("./projects");
 const r2 = require("../db/r2");
 const mail = require("../mail");
+const sharp = require("sharp");
 const { notifyProject } = require("../notify");
 const { applyWeatherIfMissing } = require("../weather");
 const APP_NAME = process.env.APP_NAME || "MangoDoe";
@@ -746,9 +747,11 @@ function pdfLogHeader(doc, log, dateStr) {
 function pdfLogSection(doc, label, value) {
   if (!value) return;
   if (doc.y > doc.page.height - doc.page.margins.bottom - 60) doc.addPage();
-  doc.fontSize(10).fillColor("#0B1F3A").font("Helvetica-Bold").text(label);
+  const leftX = doc.page.margins.left;
+  const usableWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+  doc.fontSize(10).fillColor("#0B1F3A").font("Helvetica-Bold").text(label, leftX, doc.y, { width: usableWidth });
   doc.fontSize(10).fillColor("#1a1a1a").font("Helvetica")
-    .text(String(value), { width: doc.page.width - doc.page.margins.left - doc.page.margins.right });
+    .text(String(value), leftX, doc.y, { width: usableWidth });
   doc.moveDown(0.7);
 }
 
@@ -772,83 +775,136 @@ function pdfLogTable(doc, columns, rows) {
     for (const c of columns) { doc.text(row[c.key] == null ? "—" : String(row[c.key]), x + 4, y + 5, { width: c.width - 8 }); x += c.width; }
     y += rowHeight;
   });
+  // Critical fix: doc.text(str, x, y, opts) above moves pdfkit's internal
+  // cursor to wherever that specific call ended — the last cell of the
+  // last row, near the right edge of the page. Without resetting doc.x
+  // back to the left margin here, every section printed after a table
+  // starts from that stray position with almost no width left before
+  // wrapping, which is exactly the mid-word truncation bug this fixes.
+  doc.x = startX;
   doc.y = y + 12;
 }
 
 /**
- * Builds the daily log as a PDF Buffer, streamed via PassThrough (same
- * pattern as routes/reports.js's renderPdfBuffer) — used for the email
- * attachment. Never throws synchronously; rejects the returned promise on
- * a pdfkit error, which the caller treats the same as any other
- * best-effort failure in this route.
+ * Builds the daily log as a PDF Buffer — used for the email attachment.
+ * Async (not just Promise-wrapped) because embedding photos requires
+ * fetching and resizing each one, which are real awaits, not just piping
+ * pdfkit's synchronous drawing calls into a stream.
+ *
+ * Photos are capped at MAX_EMBEDDED_PHOTOS and resized/recompressed via
+ * sharp before embedding — a raw batch of full-resolution phone photos
+ * (often 2-5MB each) would blow past mail.js's combined attachment cap
+ * almost immediately; resized to a reasonable display width at JPEG
+ * quality 72, each photo typically lands well under 200KB. Any photo
+ * beyond the cap, or any single photo that fails to fetch/decode, is
+ * skipped with a note at the end — never lets one bad file break the
+ * whole PDF (the HTML email body's own photo links, built separately,
+ * still cover every photo regardless of what made it into the PDF).
  */
-function buildDailyLogPdfBuffer(log, dateStr, manpower, photoNames) {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 40, size: "LETTER" });
-    const stream = new PassThrough();
-    const chunks = [];
-    stream.on("data", (c) => chunks.push(c));
+const MAX_EMBEDDED_PHOTOS = 12;
+
+async function buildDailyLogPdfBuffer(log, dateStr, manpower, photos) {
+  const doc = new PDFDocument({ margin: 40, size: "LETTER" });
+  const stream = new PassThrough();
+  const chunks = [];
+  stream.on("data", (c) => chunks.push(c));
+  const donePromise = new Promise((resolve, reject) => {
     stream.on("end", () => resolve(Buffer.concat(chunks)));
     stream.on("error", reject);
-    doc.pipe(stream);
-
-    try {
-      pdfLogHeader(doc, log, dateStr);
-
-      const weatherLine = [
-        log.weather, log.temperature,
-        [log.temp_high, log.temp_low].filter((x) => x != null).join("/"),
-        log.precipitation, log.wind,
-      ].filter(Boolean).join(", ");
-      if (weatherLine) pdfLogSection(doc, "Weather", weatherLine);
-      if (log.weather_delay) pdfLogSection(doc, "Weather Delay", "Yes");
-      const siteTimes = [log.time_on_site, log.time_off_site].filter(Boolean).join(" – ");
-      if (siteTimes) pdfLogSection(doc, "Time On / Off Site", siteTimes);
-
-      if (manpower.length > 0) {
-        doc.moveDown(0.2);
-        doc.fontSize(10).fillColor("#0B1F3A").font("Helvetica-Bold").text("Manpower");
-        doc.moveDown(0.3);
-        pdfLogTable(
-          doc,
-          [
-            { header: "Company", key: "company", width: 170 },
-            { header: "Trade", key: "trade", width: 140 },
-            { header: "Workers", key: "workers", width: 80 },
-            { header: "Hours", key: "hours", width: 80 },
-          ],
-          manpower.map((m) => ({
-            company: m.company, trade: m.trade, workers: m.workers,
-            hours: m.hours != null ? Number(m.hours) : null,
-          }))
-        );
-      }
-      if (log.crew_count != null) pdfLogSection(doc, "Crew Count", String(log.crew_count));
-
-      pdfLogSection(doc, "Work Performed", log.work_performed);
-      pdfLogSection(doc, "Planned Work (Look-Ahead)", log.planned_work);
-      pdfLogSection(doc, "Equipment On Site", log.equipment);
-      pdfLogSection(doc, "Deliveries Received", log.deliveries);
-      pdfLogSection(doc, "Visitors On Site", log.visitors);
-      pdfLogSection(doc, "Inspections", log.inspections);
-      pdfLogSection(doc, "Safety Incidents", log.safety_incidents);
-      pdfLogSection(doc, "Safety Observations", log.safety_observations);
-      pdfLogSection(doc, "Toolbox Talk / JHA", log.toolbox_talk);
-      pdfLogSection(doc, "Delays / Issues", log.delays);
-      pdfLogSection(doc, "Notes", log.notes);
-
-      if (photoNames.length > 0) {
-        pdfLogSection(
-          doc, "Photos & Attachments",
-          `${photoNames.length} file(s): ${photoNames.join(", ")} — see the links in this email to view or download.`
-        );
-      }
-
-      doc.end();
-    } catch (err) {
-      reject(err);
-    }
   });
+  doc.pipe(stream);
+
+  pdfLogHeader(doc, log, dateStr);
+
+  const weatherLine = [
+    log.weather, log.temperature,
+    [log.temp_high, log.temp_low].filter((x) => x != null).join("/"),
+    log.precipitation, log.wind,
+  ].filter(Boolean).join(", ");
+  if (weatherLine) pdfLogSection(doc, "Weather", weatherLine);
+  if (log.weather_delay) pdfLogSection(doc, "Weather Delay", "Yes");
+  const siteTimes = [log.time_on_site, log.time_off_site].filter(Boolean).join(" – ");
+  if (siteTimes) pdfLogSection(doc, "Time On / Off Site", siteTimes);
+
+  if (manpower.length > 0) {
+    doc.moveDown(0.2);
+    doc.fontSize(10).fillColor("#0B1F3A").font("Helvetica-Bold")
+      .text("Manpower", doc.page.margins.left, doc.y, { width: doc.page.width - doc.page.margins.left - doc.page.margins.right });
+    doc.moveDown(0.3);
+    pdfLogTable(
+      doc,
+      [
+        { header: "Company", key: "company", width: 170 },
+        { header: "Trade", key: "trade", width: 140 },
+        { header: "Workers", key: "workers", width: 80 },
+        { header: "Hours", key: "hours", width: 80 },
+      ],
+      manpower.map((m) => ({
+        company: m.company, trade: m.trade, workers: m.workers,
+        hours: m.hours != null ? Number(m.hours) : null,
+      }))
+    );
+  }
+  if (log.crew_count != null) pdfLogSection(doc, "Crew Count", String(log.crew_count));
+
+  pdfLogSection(doc, "Work Performed", log.work_performed);
+  pdfLogSection(doc, "Planned Work (Look-Ahead)", log.planned_work);
+  pdfLogSection(doc, "Equipment On Site", log.equipment);
+  pdfLogSection(doc, "Deliveries Received", log.deliveries);
+  pdfLogSection(doc, "Visitors On Site", log.visitors);
+  pdfLogSection(doc, "Inspections", log.inspections);
+  pdfLogSection(doc, "Safety Incidents", log.safety_incidents);
+  pdfLogSection(doc, "Safety Observations", log.safety_observations);
+  pdfLogSection(doc, "Toolbox Talk / JHA", log.toolbox_talk);
+  pdfLogSection(doc, "Delays / Issues", log.delays);
+  pdfLogSection(doc, "Notes", log.notes);
+
+  // ---- Photos: actually embedded, not just linked ----
+  const imagePhotos = photos.filter((p) => (p.content_type || "").startsWith("image/"));
+  const nonImageCount = photos.length - imagePhotos.length;
+  const toEmbed = imagePhotos.slice(0, MAX_EMBEDDED_PHOTOS);
+  const skippedForCap = imagePhotos.length - toEmbed.length;
+
+  if (toEmbed.length > 0 && r2.isConfigured) {
+    doc.addPage();
+    const leftX = doc.page.margins.left;
+    const usableWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    const BOX_H = 320;
+    let y = doc.page.margins.top;
+    doc.fontSize(14).fillColor("#0B1F3A").font("Helvetica-Bold").text("Photos", leftX, y, { width: usableWidth });
+    y += 26;
+
+    let embeddedCount = 0;
+    for (const photo of toEmbed) {
+      try {
+        const raw = await r2.getObjectBuffer(photo.storage_key);
+        const resized = await sharp(raw).rotate().resize({ width: 900, withoutEnlargement: true }).jpeg({ quality: 72 }).toBuffer();
+        if (y + BOX_H + 24 > doc.page.height - doc.page.margins.bottom) { doc.addPage(); y = doc.page.margins.top; }
+        doc.image(resized, leftX, y, { fit: [usableWidth, BOX_H] });
+        y += BOX_H + 4;
+        doc.fontSize(8).fillColor("#6b7280").font("Helvetica").text(photo.file_name, leftX, y, { width: usableWidth });
+        y += 18;
+        embeddedCount++;
+      } catch (err) {
+        console.error("[radah-pm] embed photo error:", photo.file_name, err.message);
+        // Skip this one photo — never let a single bad/corrupt image
+        // break the whole PDF.
+      }
+    }
+    doc.x = leftX;
+    doc.y = y;
+
+    const skippedTotal = skippedForCap + (toEmbed.length - embeddedCount) + nonImageCount;
+    if (skippedTotal > 0) {
+      if (doc.y > doc.page.height - doc.page.margins.bottom - 40) doc.addPage();
+      pdfLogSection(doc, "Note", `${skippedTotal} additional attachment(s) not shown above — view all attachments in ${APP_NAME}.`);
+    }
+  } else if (photos.length > 0) {
+    pdfLogSection(doc, "Photos & Attachments", `${photos.length} file(s) attached — view them in ${APP_NAME}.`);
+  }
+
+  doc.end();
+  return donePromise;
 }
 
 // ============================================================
@@ -896,9 +952,10 @@ router.post(
         return res.status(404).json({ error: "Daily log not found." });
       }
 
-      // Photos → short-lived view links.
+      // Photos → short-lived view links (for the HTML body) and, below,
+      // full bytes fetched again for embedding into the PDF attachment.
       const photoRes = await pool.query(
-        `SELECT d.storage_key, d.file_name
+        `SELECT d.storage_key, d.file_name, d.content_type
            FROM daily_log_photos p JOIN documents d ON d.id = p.document_id
           WHERE p.daily_log_id = $1`,
         [req.params.logId]
@@ -969,7 +1026,7 @@ router.post(
         attachments: [
           {
             filename: `Daily Log - ${log.project_name} - ${String(log.log_date).slice(0, 10)}.pdf`.replace(/[/\\?%*:|"<>]/g, "-"),
-            content: await buildDailyLogPdfBuffer(log, dateStr, mpRes.rows, photoRes.rows.map((p) => p.file_name)),
+            content: await buildDailyLogPdfBuffer(log, dateStr, mpRes.rows, photoRes.rows),
           },
         ],
       });
