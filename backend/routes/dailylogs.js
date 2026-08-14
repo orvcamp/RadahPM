@@ -20,6 +20,7 @@ const { userCanAccessProject, resourceProjectId } = require("./projects");
 const r2 = require("../db/r2");
 const mail = require("../mail");
 const { notifyProject } = require("../notify");
+const { applyWeatherIfMissing } = require("../weather");
 const APP_NAME = process.env.APP_NAME || "MangoDoe";
 const { requireModule } = require("../orgModules");
 
@@ -95,6 +96,11 @@ function mapLog(row, photos, manpower) {
     // "photos" kept for backwards compatibility; these are attachments of any type
     photos: photos || [],
     attachments: photos || [],
+    // master log (Radah-curated daily report, distinct from raw sub-submitted logs)
+    isMaster: row.is_master === true,
+    publishedAt: row.published_at,
+    compiledFromLogIds: row.compiled_from_log_ids || [],
+    weatherAutoFilled: row.weather_auto_filled === true,
   };
 }
 
@@ -202,11 +208,16 @@ router.get("/projects/:projectId/daily-logs", requireAuth, requireModule("dailyl
       return res.status(403).json({ error: "You do not have access to this project." });
     }
 
+    // Clients only ever see the Radah-curated master log for a day, once
+    // published — never the raw sub-submitted logs feeding it. Staff and
+    // trade partners keep full visibility (internal collaboration needs
+    // to see the raw entries to compile from them).
+    const clientFilter = req.user.role === "client" ? "AND dl.is_master = TRUE AND dl.published_at IS NOT NULL" : "";
     const logsRes = await pool.query(
       `SELECT dl.*, u.full_name AS created_by_name
          FROM daily_logs dl
          LEFT JOIN users u ON u.id = dl.created_by
-        WHERE dl.project_id = $1 AND dl.deleted_at IS NULL
+        WHERE dl.project_id = $1 AND dl.deleted_at IS NULL ${clientFilter}
         ORDER BY dl.log_date DESC, dl.created_at DESC`,
       [req.params.projectId]
     );
@@ -291,6 +302,13 @@ router.post("/projects/:projectId/daily-logs", requireAuth, async (req, res) => 
         cols.push(col); vals.push(coerce(bodyKey, req.body[bodyKey])); ph.push(`$${i++}`);
       }
     }
+    // isMaster is intentionally NOT in LOG_FIELDS (which trade_partner can
+    // also write to via this same route) — only staff/admin can flag a log
+    // as the client-facing master, and only directly here for the "write
+    // it from scratch" path; the usual path is POST .../daily-logs/compile.
+    if (isInternal(req.user) && req.body.isMaster === true) {
+      cols.push("is_master"); vals.push(true); ph.push(`$${i++}`);
+    }
     cols.push("created_by"); vals.push(req.user.id); ph.push(`$${i++}`);
 
     await client.query("BEGIN");
@@ -301,6 +319,11 @@ router.post("/projects/:projectId/daily-logs", requireAuth, async (req, res) => 
     const logId = ins.rows[0].id;
     if (req.body.manpower !== undefined) await replaceManpower(client, logId, req.body.manpower);
     await client.query("COMMIT");
+
+    // Best-effort weather auto-fill — never blocks or fails the log
+    // creation itself (see weather.js header). Runs after COMMIT/outside
+    // the transaction since it makes an external HTTP call.
+    await applyWeatherIfMissing(logId, req.params.projectId, req.body.logDate);
 
     const withName = await pool.query(
       `SELECT dl.*, u.full_name AS created_by_name FROM daily_logs dl
@@ -330,6 +353,12 @@ router.post("/projects/:projectId/daily-logs", requireAuth, async (req, res) => 
   }
 });
 
+// Weather fields that become locked once weather_auto_filled = TRUE — the
+// raw auto-fetched conditions, not staff judgment calls (weatherDelay
+// stays editable either way, same for the legacy free-text `temperature`
+// field, which auto-fill never touches).
+const WEATHER_LOCKED_FIELDS = new Set(["weather", "tempHigh", "tempLow", "precipitation", "wind"]);
+
 // ============================================================
 // EDIT — PATCH /api/daily-logs/:id
 // Internal, or the trade partner who authored it.
@@ -348,6 +377,7 @@ router.patch("/daily-logs/:id", requireAuth, guardResource("daily_logs"), async 
     let i = 1;
     for (const [bodyKey, col] of Object.entries(LOG_FIELDS)) {
       if (req.body[bodyKey] !== undefined) {
+        if (logRow.weather_auto_filled && WEATHER_LOCKED_FIELDS.has(bodyKey)) continue; // locked — auto-filled weather is authoritative, not editable
         if (bodyKey === "logDate" && !req.body.logDate) {
           client.release();
           return res.status(400).json({ error: "Log date cannot be empty." });
@@ -382,7 +412,172 @@ router.patch("/daily-logs/:id", requireAuth, guardResource("daily_logs"), async 
 });
 
 // ============================================================
-// DELETE — DELETE /api/daily-logs/:id
+// COMPILE — POST /api/projects/:projectId/daily-logs/compile
+// Staff/admin only. Pulls that day's sub-submitted (non-master) logs into
+// a new draft master log — copies manpower and attachments over, and
+// concatenates each free-text field with per-submitter attribution so
+// staff can see who said what before editing it down into one report.
+// Creates the draft; does NOT publish it (published_at stays NULL) — a
+// separate publish step is required before a client can see it.
+// ============================================================
+const COMPILE_TEXT_FIELDS = [
+  "workPerformed", "plannedWork", "deliveries", "visitors", "inspections",
+  "safetyIncidents", "safetyObservations", "toolboxTalk", "delays", "notes",
+];
+
+router.post("/projects/:projectId/daily-logs/compile", requireAuth, requireRole("admin", "staff"), async (req, res) => {
+  const { logDate } = req.body || {};
+  if (!logDate) return res.status(400).json({ error: "A log date is required." });
+  const client = await pool.connect();
+  try {
+    const allowed = await userCanAccessProject(req.user, req.params.projectId);
+    if (!allowed) { client.release(); return res.status(403).json({ error: "You do not have access to this project." }); }
+
+    const sourcesRes = await pool.query(
+      `SELECT dl.*, u.full_name AS created_by_name FROM daily_logs dl
+       LEFT JOIN users u ON u.id = dl.created_by
+       WHERE dl.project_id = $1 AND dl.log_date = $2 AND dl.deleted_at IS NULL AND dl.is_master = FALSE
+       ORDER BY dl.created_at ASC`,
+      [req.params.projectId, logDate]
+    );
+    const sources = sourcesRes.rows;
+    if (sources.length === 0) {
+      client.release();
+      return res.status(400).json({ error: "No submitted logs for that date yet — nothing to compile." });
+    }
+
+    // Concatenate each text field across sources, attributed by author.
+    const compiled = {};
+    for (const field of COMPILE_TEXT_FIELDS) {
+      const col = LOG_FIELDS[field];
+      const parts = sources
+        .filter((s) => s[col])
+        .map((s) => `[${s.created_by_name || "Unknown"}] ${s[col]}`);
+      if (parts.length) compiled[col] = parts.join("\n\n");
+    }
+    // Single-value fields: take the most recently submitted source's value.
+    const latest = sources[sources.length - 1];
+    const weatherCols = ["weather", "temperature", "temp_high", "temp_low", "precipitation", "wind", "weather_delay", "time_on_site", "time_off_site"];
+    for (const col of weatherCols) {
+      if (latest[col] !== null && latest[col] !== undefined) compiled[col] = latest[col];
+    }
+    // If the source log's weather was itself auto-filled, the master
+    // inherits both the values (above) and the lock — its weather is
+    // still an authoritative reading, not something staff typed in.
+    if (latest.weather_auto_filled) compiled.weather_auto_filled = true;
+    // Sum crew count across sources (each sub's headcount that day).
+    const crewTotal = sources.reduce((sum, s) => sum + (s.crew_count || 0), 0);
+    if (crewTotal > 0) compiled.crew_count = crewTotal;
+
+    await client.query("BEGIN");
+    const cols = ["project_id", "log_date", "is_master", "created_by", "compiled_from_log_ids"];
+    const vals = [req.params.projectId, logDate, true, req.user.id, sources.map((s) => s.id)];
+    let i = vals.length + 1;
+    const ph = vals.map((_, idx) => `$${idx + 1}`);
+    for (const [col, val] of Object.entries(compiled)) {
+      cols.push(col); vals.push(val); ph.push(`$${i++}`);
+    }
+    const ins = await client.query(
+      `INSERT INTO daily_logs (${cols.join(", ")}) VALUES (${ph.join(", ")}) RETURNING id`,
+      vals
+    );
+    const masterId = ins.rows[0].id;
+
+    // Union manpower from every source into the new master.
+    const sourceIds = sources.map((s) => s.id);
+    const manpowerRes = await client.query(
+      "SELECT * FROM daily_log_manpower WHERE daily_log_id = ANY($1::uuid[]) ORDER BY daily_log_id, sort_order",
+      [sourceIds]
+    );
+    let order = 0;
+    for (const mp of manpowerRes.rows) {
+      await client.query(
+        `INSERT INTO daily_log_manpower (daily_log_id, company, trade, workers, hours, notes, sort_order)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [masterId, mp.company, mp.trade, mp.workers, mp.hours, mp.notes, order++]
+      );
+    }
+
+    // Union attachments — link the same underlying documents to the new
+    // master log (a document can already belong to more than one log; the
+    // UNIQUE constraint is per (log, document) pair, not per document).
+    const photosRes = await client.query(
+      "SELECT DISTINCT document_id FROM daily_log_photos WHERE daily_log_id = ANY($1::uuid[])",
+      [sourceIds]
+    );
+    for (const p of photosRes.rows) {
+      await client.query(
+        `INSERT INTO daily_log_photos (daily_log_id, document_id) VALUES ($1, $2)
+         ON CONFLICT (daily_log_id, document_id) DO NOTHING`,
+        [masterId, p.document_id]
+      );
+    }
+
+    await client.query("COMMIT");
+
+    // If no source log had any weather at all, try a fresh auto-fill for
+    // the master itself (best-effort, never throws — see weather.js).
+    await applyWeatherIfMissing(masterId, req.params.projectId, logDate);
+
+    const withName = await pool.query(
+      `SELECT dl.*, u.full_name AS created_by_name FROM daily_logs dl
+       LEFT JOIN users u ON u.id = dl.created_by WHERE dl.id = $1`,
+      [masterId]
+    );
+    const mp = await manpowerFor([masterId]);
+    res.status(201).json({ log: mapLog(withName.rows[0], [], mp[masterId] || []), sourceCount: sources.length });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[radah-pm] compile daily log error:", err);
+    res.status(500).json({ error: "Something went wrong compiling the master log." });
+  } finally {
+    client.release();
+  }
+});
+
+// ============================================================
+// PUBLISH / UNPUBLISH — PATCH /api/daily-logs/:id/publish
+// Staff/admin only, and only on master logs. This is the gate that
+// controls client visibility — a master log is invisible to clients
+// until published, even though it's is_master = TRUE the whole time.
+// ============================================================
+router.patch("/daily-logs/:id/publish", requireAuth, requireRole("admin", "staff"), guardResource("daily_logs"), async (req, res) => {
+  const { published } = req.body || {};
+  try {
+    const logRow = await getLogRow(req.params.id);
+    if (!logRow) return res.status(404).json({ error: "Daily log not found." });
+    if (!logRow.is_master) return res.status(400).json({ error: "Only master logs can be published to clients." });
+
+    await pool.query(
+      "UPDATE daily_logs SET published_at = $1 WHERE id = $2",
+      [published ? new Date() : null, req.params.id]
+    );
+    const withName = await pool.query(
+      `SELECT dl.*, u.full_name AS created_by_name FROM daily_logs dl
+       LEFT JOIN users u ON u.id = dl.created_by WHERE dl.id = $1`,
+      [req.params.id]
+    );
+    const mp = await manpowerFor([req.params.id]);
+    if (published) {
+      await notifyProject({
+        projectId: logRow.project_id,
+        orgId: req.user.orgId,
+        actorId: req.user.id,
+        actorName: req.user.fullName,
+        type: "dailylog.published",
+        title: `Daily report published for ${new Date(logRow.log_date).toLocaleDateString()}`,
+        body: `${req.user.fullName || "Radah"} published the daily report.`,
+        tab: "dailylogs",
+      });
+    }
+    res.json({ log: mapLog(withName.rows[0], [], mp[req.params.id] || []) });
+  } catch (err) {
+    console.error("[radah-pm] publish daily log error:", err);
+    res.status(500).json({ error: "Something went wrong." });
+  }
+});
+
+
 // Internal, or the trade partner who authored it. Linked photos'
 // document rows remain in the project library (only the link is removed
 // by the cascade on daily_log_photos).
@@ -565,6 +760,12 @@ router.post(
       );
       const log = logRes.rows[0];
       if (!log) return res.status(404).json({ error: "Daily log not found." });
+      // Same visibility rule as the list endpoint — a client emailing a log
+      // directly by ID must not be able to bypass the master/published
+      // gate that hides raw sub logs and unpublished drafts from them.
+      if (req.user.role === "client" && !(log.is_master && log.published_at)) {
+        return res.status(404).json({ error: "Daily log not found." });
+      }
 
       // Photos → short-lived view links.
       const photoRes = await pool.query(

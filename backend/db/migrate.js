@@ -63,6 +63,8 @@ async function migrate() {
   await runSqlFile("migrations_phase10_protect_memberships.sql", "Phase 10 migration (Radah Protect memberships)");
   await runSqlFile("migrations_phase10_portal_service_requests.sql", "Phase 10 migration (portal-originated service requests)");
   await runSqlFile("migrations_phase10_service_request_attachments.sql", "Phase 10 migration (service request attachments)");
+  await runSqlFile("migrations_phase10_dailylog_master.sql", "Phase 10 migration (master daily logs)");
+  await runSqlFile("migrations_phase10_weather_autofill.sql", "Phase 10 migration (weather auto-fill)");
   } finally {
     await pool.end();
   }

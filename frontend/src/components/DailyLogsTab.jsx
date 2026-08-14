@@ -47,10 +47,13 @@ const EMPTY_MANPOWER = { company: "", trade: "", workers: "", hours: "", notes: 
 
 // ---------- create / edit modal ----------
 function LogModal({ projectId, log, onClose, onSaved }) {
+  const { user } = useAuth();
+  const isInternalUser = user.role === "admin" || user.role === "staff";
   const isEdit = Boolean(log);
   const fileRef = useRef(null);
 
   const [form, setForm] = useState({
+    isMaster: log?.isMaster || false,
     logDate: log?.logDate ? String(log.logDate).slice(0, 10) : todayStr(),
     timeOnSite: log?.timeOnSite ? String(log.timeOnSite).slice(0, 5) : "",
     timeOffSite: log?.timeOffSite ? String(log.timeOffSite).slice(0, 5) : "",
@@ -145,13 +148,29 @@ function LogModal({ projectId, log, onClose, onSaved }) {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 780, width: "94vw", maxHeight: "90vh", overflowY: "auto" }}>
         <div className="modal-header">
-          <h3 style={{ fontSize: "1.1rem", textTransform: "uppercase" }}>{isEdit ? "Edit Daily Log" : "New Daily Log"}</h3>
+          <h3 style={{ fontSize: "1.1rem", textTransform: "uppercase" }}>
+            {isEdit ? (form.isMaster ? "Edit Master Daily Report" : "Edit Daily Log") : "New Daily Log"}
+          </h3>
           <button className="modal-close" onClick={onClose}>&times;</button>
         </div>
         {error && <div className="error-msg">{error}</div>}
         {progress && <div className="success-msg">{progress}</div>}
+        {log?.compiledFromLogIds?.length > 0 && (
+          <div className="success-msg" style={{ marginBottom: "0.8rem" }}>
+            Compiled from {log.compiledFromLogIds.length} submitted log{log.compiledFromLogIds.length === 1 ? "" : "s"}. Review and edit
+            before publishing — clients won't see this until it's published.
+          </div>
+        )}
 
         <form onSubmit={submit}>
+          {!isEdit && isInternalUser && (
+            <div style={{ marginBottom: "0.9rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <input type="checkbox" id="isMaster" checked={form.isMaster} onChange={(e) => set("isMaster", e.target.checked)} />
+              <label htmlFor="isMaster" style={{ fontSize: "0.85rem" }}>
+                This is the master report for the client (not a raw sub-submitted log)
+              </label>
+            </div>
+          )}
           {/* --- Day --- */}
           <div style={{ display: "flex", gap: "0.8rem", flexWrap: "wrap" }}>
             <div style={{ width: 170 }}>
@@ -171,28 +190,33 @@ function LogModal({ projectId, log, onClose, onSaved }) {
           {/* --- Weather --- */}
           <div style={sectionStyle}>
             <div style={sectionTitle}>Weather</div>
+            {log?.weatherAutoFilled && (
+              <p className="text-sm text-steel" style={{ marginBottom: "0.6rem" }}>
+                🔒 Auto-filled from that day's actual conditions for this site — locked from editing.
+              </p>
+            )}
             <div style={{ display: "flex", gap: "0.8rem", flexWrap: "wrap" }}>
               <div style={{ flex: 1, minWidth: 180 }}>
                 <label style={labelStyle}>Conditions</label>
-                <input value={form.weather} onChange={(e) => set("weather", e.target.value)} style={inputStyle} placeholder="e.g. Overcast, light wind" />
+                <input value={form.weather} onChange={(e) => set("weather", e.target.value)} style={inputStyle} placeholder="e.g. Overcast, light wind" disabled={log?.weatherAutoFilled} />
               </div>
               <div style={{ width: 100 }}>
                 <label style={labelStyle}>High °</label>
-                <input type="number" value={form.tempHigh} onChange={(e) => set("tempHigh", e.target.value)} style={inputStyle} placeholder="78" />
+                <input type="number" value={form.tempHigh} onChange={(e) => set("tempHigh", e.target.value)} style={inputStyle} placeholder="78" disabled={log?.weatherAutoFilled} />
               </div>
               <div style={{ width: 100 }}>
                 <label style={labelStyle}>Low °</label>
-                <input type="number" value={form.tempLow} onChange={(e) => set("tempLow", e.target.value)} style={inputStyle} placeholder="61" />
+                <input type="number" value={form.tempLow} onChange={(e) => set("tempLow", e.target.value)} style={inputStyle} placeholder="61" disabled={log?.weatherAutoFilled} />
               </div>
             </div>
             <div style={{ display: "flex", gap: "0.8rem", marginTop: "0.7rem", flexWrap: "wrap", alignItems: "center" }}>
               <div style={{ flex: 1, minWidth: 160 }}>
                 <label style={labelStyle}>Precipitation</label>
-                <input value={form.precipitation} onChange={(e) => set("precipitation", e.target.value)} style={inputStyle} placeholder="e.g. 0.2 in rain, AM" />
+                <input value={form.precipitation} onChange={(e) => set("precipitation", e.target.value)} style={inputStyle} placeholder="e.g. 0.2 in rain, AM" disabled={log?.weatherAutoFilled} />
               </div>
               <div style={{ flex: 1, minWidth: 140 }}>
                 <label style={labelStyle}>Wind</label>
-                <input value={form.wind} onChange={(e) => set("wind", e.target.value)} style={inputStyle} placeholder="e.g. 10–15 mph NW" />
+                <input value={form.wind} onChange={(e) => set("wind", e.target.value)} style={inputStyle} placeholder="e.g. 10–15 mph NW" disabled={log?.weatherAutoFilled} />
               </div>
               <label style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.86rem", marginTop: "1.1rem", whiteSpace: "nowrap" }}>
                 <input type="checkbox" checked={!!form.weatherDelay} onChange={(e) => set("weatherDelay", e.target.checked)} />
@@ -398,6 +422,51 @@ function EmailLogModal({ projectId, log, onClose }) {
   );
 }
 
+// ---------- compile modal (pick a date to compile sub logs into a master draft) ----------
+function CompileModal({ projectId, onClose, onCompiled }) {
+  const [logDate, setLogDate] = useState(todayStr());
+  const [error, setError] = useState("");
+  const [compiling, setCompiling] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setError("");
+    setCompiling(true);
+    try {
+      const data = await api.post(`/projects/${projectId}/daily-logs/compile`, { logDate });
+      onCompiled(data.log);
+    } catch (err) {
+      setError(err.message);
+      setCompiling(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3 style={{ fontSize: "1.1rem", textTransform: "uppercase" }}>Compile Master Report</h3>
+          <button className="modal-close" onClick={onClose}>&times;</button>
+        </div>
+        {error && <div className="error-msg">{error}</div>}
+        <p className="text-sm text-steel" style={{ marginBottom: "1rem" }}>
+          Pulls that day's submitted logs into one draft report, attributed by who filed each part. You'll review and
+          edit it before it's published to the client.
+        </p>
+        <form onSubmit={submit}>
+          <div className="field">
+            <label style={labelStyle}>Date</label>
+            <input type="date" value={logDate} onChange={(e) => setLogDate(e.target.value)} style={inputStyle} />
+          </div>
+          <button type="submit" className="btn btn-primary" style={{ width: "100%", justifyContent: "center" }} disabled={compiling}>
+            {compiling ? "Compiling..." : "Compile Draft"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function DailyLogsTab({ projectId }) {
   const { user } = useAuth();
   const [data, setData] = useState(null);
@@ -405,6 +474,8 @@ export default function DailyLogsTab({ projectId }) {
   const [error, setError] = useState("");
   const [modal, setModal] = useState(null);
   const [emailLog, setEmailLog] = useState(null);
+  const [showCompile, setShowCompile] = useState(false);
+  const isInternalUser = user.role === "admin" || user.role === "staff";
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -421,6 +492,17 @@ export default function DailyLogsTab({ projectId }) {
     catch (err) { alert(err.message); }
   }
 
+  async function togglePublish(log) {
+    const publishing = !log.publishedAt;
+    if (publishing && !confirm("Publish this report? The client will be able to see it immediately.")) return;
+    try {
+      await api.patch(`/daily-logs/${log.id}/publish`, { published: publishing });
+      await load();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
   if (loading) return <div className="loading-spinner" />;
   if (error) return <div className="error-msg">{error}</div>;
   if (!data) return null;
@@ -432,7 +514,10 @@ export default function DailyLogsTab({ projectId }) {
       {canCreate && (
         <div className="flex-between" style={{ marginBottom: "1rem" }}>
           <span className="text-sm text-steel">Field reports for this project. {user.role === "trade_partner" && "You can edit the logs you author."}</span>
-          <button className="btn btn-gold" onClick={() => setModal({})}>+ New Daily Log</button>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            {isInternalUser && <button className="btn btn-outline" onClick={() => setShowCompile(true)}>Compile Master Report</button>}
+            <button className="btn btn-gold" onClick={() => setModal({})}>+ New Daily Log</button>
+          </div>
         </div>
       )}
 
@@ -453,18 +538,28 @@ export default function DailyLogsTab({ projectId }) {
                 <div>
                   <h3 style={{ fontSize: "1rem" }}>
                     {new Date(log.logDate).toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" })}
+                    {log.isMaster && (
+                      <span className={`badge ${log.publishedAt ? "badge-active" : "badge-open"}`} style={{ marginLeft: "0.6rem" }}>
+                        {log.publishedAt ? "Published Report" : "Draft Report"}
+                      </span>
+                    )}
                     {log.weatherDelay && <span className="badge badge-cancelled" style={{ marginLeft: "0.6rem" }}>Weather Delay</span>}
                   </h3>
                   <div className="text-sm text-steel">
                     {log.createdByName || "Unknown"}
                     {times && ` · on site ${times}`}
-                    {weatherBits && ` · ${weatherBits}`}
+                    {weatherBits && ` · ${weatherBits}${log.weatherAutoFilled ? " 🔒" : ""}`}
                     {(totalWorkers > 0 || log.crewCount != null) && ` · ${totalWorkers || log.crewCount} crew`}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: "0.4rem" }}>
                   <button className="btn btn-outline btn-sm" onClick={() => setEmailLog(log)}>Email</button>
                   {log.canEdit && <button className="btn btn-outline btn-sm" onClick={() => setModal(log)}>Edit</button>}
+                  {isInternalUser && log.isMaster && (
+                    <button className="btn btn-outline btn-sm" onClick={() => togglePublish(log)}>
+                      {log.publishedAt ? "Unpublish" : "Publish to Client"}
+                    </button>
+                  )}
                   {user.role === "admin" && <button className="btn btn-danger btn-sm" onClick={() => remove(log)}>Delete</button>}
                 </div>
               </div>
@@ -532,6 +627,18 @@ export default function DailyLogsTab({ projectId }) {
 
       {emailLog && (
         <EmailLogModal projectId={projectId} log={emailLog} onClose={() => setEmailLog(null)} />
+      )}
+
+      {showCompile && (
+        <CompileModal
+          projectId={projectId}
+          onClose={() => setShowCompile(false)}
+          onCompiled={(draft) => {
+            setShowCompile(false);
+            load();
+            setModal(draft); // open the new draft immediately for review
+          }}
+        />
       )}
     </div>
   );
