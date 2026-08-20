@@ -317,7 +317,7 @@ function LogModal({ projectId, log, onClose, onSaved }) {
                     {a.isImage && a.viewUrl ? (
                       <img src={a.viewUrl} alt={a.fileName} style={{ width: "100%", height: 64, objectFit: "cover", borderRadius: 4 }} />
                     ) : (
-                      <div style={{ height: 64, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.6rem" }}>📄</div>
+                      <div style={{ height: 64, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.6rem" }}>{a.isVideo ? "🎥" : "📄"}</div>
                     )}
                     <div className="text-sm" style={{ fontSize: "0.7rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.fileName}</div>
                     <button type="button" onClick={() => detach(a)} style={{ border: "none", background: "none", color: "var(--red)", cursor: "pointer", fontSize: "0.72rem" }}>Remove</button>
@@ -327,7 +327,7 @@ function LogModal({ projectId, log, onClose, onSaved }) {
             )}
             {pendingFiles.length > 0 && <p className="text-sm text-steel" style={{ marginBottom: "0.5rem" }}>{pendingFiles.length} file(s) ready to upload on save.</p>}
             <input ref={fileRef} type="file" multiple style={{ display: "none" }} onChange={pickFiles} />
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => fileRef.current?.click()}>+ Add Photos or Files</button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => fileRef.current?.click()}>+ Add Photos, Video, or Files</button>
           </div>
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem", marginTop: "1.3rem" }}>
@@ -604,7 +604,7 @@ export default function DailyLogsTab({ projectId }) {
                         {a.isImage && a.viewUrl ? (
                           <img src={a.viewUrl} alt={a.fileName} style={{ width: "100%", height: 64, objectFit: "cover", borderRadius: 4 }} />
                         ) : (
-                          <div style={{ height: 64, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.6rem" }}>📄</div>
+                          <div style={{ height: 64, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.6rem" }}>{a.isVideo ? "🎥" : "📄"}</div>
                         )}
                         <div style={{ fontSize: "0.7rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.fileName}</div>
                       </div>

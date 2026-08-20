@@ -240,11 +240,15 @@ router.get("/projects/:projectId/daily-logs", requireAuth, requireModule("dailyl
     const photosByLog = {};
     for (const p of photosRes.rows) {
       const isImage = (p.content_type || "").startsWith("image/");
+      const isVideo = (p.content_type || "").startsWith("video/");
       let viewUrl = null;
       if (r2.isConfigured) {
         try {
-          // Images render inline as thumbnails; other files get a download link.
-          viewUrl = isImage
+          // Images render inline as thumbnails; videos open inline for
+          // playback (still a download link, not embedded in-page —
+          // browsers stream video fine from a direct URL); other files
+          // get a download link.
+          viewUrl = (isImage || isVideo)
             ? await r2.getViewUrl(p.storage_key, p.content_type)
             : await r2.getDownloadUrl(p.storage_key, p.file_name);
         } catch { viewUrl = null; }
@@ -255,6 +259,7 @@ router.get("/projects/:projectId/daily-logs", requireAuth, requireModule("dailyl
         fileName: p.file_name,
         contentType: p.content_type || null,
         isImage,
+        isVideo,
         viewUrl,
       });
     }
@@ -685,11 +690,12 @@ router.post(
 
       let viewUrl = null;
       const isImage = (contentType || "").startsWith("image/");
+      const isVideo = (contentType || "").startsWith("video/");
       try {
-        viewUrl = isImage ? await r2.getViewUrl(storageKey, contentType) : await r2.getDownloadUrl(storageKey, fileName);
+        viewUrl = (isImage || isVideo) ? await r2.getViewUrl(storageKey, contentType) : await r2.getDownloadUrl(storageKey, fileName);
       } catch { viewUrl = null; }
       res.status(201).json({
-        photo: { id: linkRes.rows[0].id, documentId, fileName, contentType: contentType || null, isImage, viewUrl },
+        photo: { id: linkRes.rows[0].id, documentId, fileName, contentType: contentType || null, isImage, isVideo, viewUrl },
       });
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
@@ -965,8 +971,13 @@ router.post(
       const photoLinks = [];
       for (const ph of photoRes.rows) {
         if (r2.isConfigured) {
-          try { photoLinks.push({ name: ph.file_name, url: await r2.getDownloadUrl(ph.storage_key, ph.file_name) }); }
-          catch { /* skip a broken link */ }
+          const isViewable = (ph.content_type || "").startsWith("image/") || (ph.content_type || "").startsWith("video/");
+          try {
+            const url = isViewable
+              ? await r2.getViewUrl(ph.storage_key, ph.content_type)
+              : await r2.getDownloadUrl(ph.storage_key, ph.file_name);
+            photoLinks.push({ name: ph.file_name, url });
+          } catch { /* skip a broken link */ }
         }
       }
 
@@ -989,7 +1000,7 @@ router.post(
         ? `<p style="margin:0 0 16px;padding:12px;background:#f7f6f2;border-left:3px solid #C9A227;">${esc(note).replace(/\n/g, "<br>")}</p>`
         : "";
       const photosHtml = photoLinks.length
-        ? `<p style="margin:16px 0 6px;color:#6b7280;">Photos:</p><ul style="margin:0 0 16px;padding-left:18px;">${photoLinks.map((p) => `<li><a href="${p.url}">${esc(p.name)}</a></li>`).join("")}</ul><p style="font-size:12px;color:#9ca3af;">Photo links expire after a short time.</p>`
+        ? `<p style="margin:16px 0 6px;color:#6b7280;">Photos &amp; Attachments:</p><ul style="margin:0 0 16px;padding-left:18px;">${photoLinks.map((p) => `<li><a href="${p.url}">${esc(p.name)}</a></li>`).join("")}</ul><p style="font-size:12px;color:#9ca3af;">Links expire after a short time.</p>`
         : "";
 
       const html = `
