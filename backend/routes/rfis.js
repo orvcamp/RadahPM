@@ -468,4 +468,6 @@ router.post("/projects/:projectId/rfis/:rfiId/email", requireAuth, requireModule
   }
 });
 
+module.exports = router;
+
 
