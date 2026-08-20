@@ -16,8 +16,10 @@ const labelStyle = { display: "block", fontSize: "0.78rem", color: "var(--steel)
 function fmtHours(minutes) {
   return (minutes / 60).toFixed(2);
 }
+// entryDate is a DATE column, not a real timestamp — UTC-pinned to avoid
+// a bare date rolling back a day in any browser west of UTC.
 function fmtDate(d) {
-  return d ? new Date(d).toLocaleDateString() : "—";
+  return d ? new Date(d).toLocaleDateString("en-US", { timeZone: "UTC" }) : "—";
 }
 
 function LogTimeModal({ projectId, tasks, entry, onClose, onSaved }) {

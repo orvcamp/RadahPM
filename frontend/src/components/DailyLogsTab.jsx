@@ -10,6 +10,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { api } from "../api/client";
+import { formatDate } from "../lib/dateFormat";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const inputStyle = {
@@ -401,7 +402,7 @@ function EmailLogModal({ projectId, log, onClose }) {
         ) : (
           <>
             <p className="text-sm text-steel" style={{ marginBottom: "1rem" }}>
-              {new Date(log.logDate).toLocaleDateString()} · pre-filled with the project team — edit as needed.
+              {formatDate(log.logDate)} · pre-filled with the project team — edit as needed.
             </p>
             <div style={{ marginBottom: "1rem" }}>
               <label style={labelStyle}>Recipients (comma-separated)</label>
@@ -487,7 +488,7 @@ export default function DailyLogsTab({ projectId }) {
   useEffect(() => { load(); }, [load]);
 
   async function remove(log) {
-    if (!confirm(`Delete the daily log for ${new Date(log.logDate).toLocaleDateString()}?\n\nIt moves to Deleted Items and can be restored by an admin.`)) return;
+    if (!confirm(`Delete the daily log for ${formatDate(log.logDate)}?\n\nIt moves to Deleted Items and can be restored by an admin.`)) return;
     try { await api.delete(`/daily-logs/${log.id}`); await load(); }
     catch (err) { alert(err.message); }
   }
@@ -537,7 +538,7 @@ export default function DailyLogsTab({ projectId }) {
               <div className="flex-between" style={{ marginBottom: "0.8rem", flexWrap: "wrap", gap: "0.5rem" }}>
                 <div>
                   <h3 style={{ fontSize: "1rem" }}>
-                    {new Date(log.logDate).toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" })}
+                    {formatDate(log.logDate, { weekday: "short", year: "numeric", month: "short", day: "numeric" })}
                     {log.isMaster && (
                       <span className={`badge ${log.publishedAt ? "badge-active" : "badge-open"}`} style={{ marginLeft: "0.6rem" }}>
                         {log.publishedAt ? "Published Report" : "Draft Report"}

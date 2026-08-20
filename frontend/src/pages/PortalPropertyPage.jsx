@@ -20,9 +20,20 @@ function formatMoney(cents) {
   return (Number(cents) / 100).toLocaleString(undefined, { style: "currency", currency: "USD" });
 }
 
-function formatDate(d) {
+// For real timestamps (createdAt, completedAt) — genuine instants,
+// correctly rendered in the browser's own local timezone as-is.
+function formatInstant(d) {
   if (!d) return "—";
   return new Date(d).toLocaleDateString();
+}
+
+// For calendar-only DATE fields (installDate, warrantyExpiresAt) — UTC
+// pinned, since a bare date parses as UTC midnight and would otherwise
+// roll back a day for any browser west of UTC (all of the US). See
+// src/lib/dateFormat.js for the fuller explanation.
+function formatCalendarDate(d) {
+  if (!d) return "—";
+  return new Date(d).toLocaleDateString("en-US", { timeZone: "UTC" });
 }
 
 export default function PortalPropertyPage() {
@@ -149,8 +160,8 @@ function ServiceRequestsTab({ propertyId }) {
                 <td>
                   <span className={`badge badge-${r.status}`}>{r.status.replace("_", " ")}</span>
                 </td>
-                <td>{formatDate(r.createdAt)}</td>
-                <td>{formatDate(r.completedAt)}</td>
+                <td>{formatInstant(r.createdAt)}</td>
+                <td>{formatInstant(r.completedAt)}</td>
                 <td>{r.costCents ? formatMoney(r.costCents) : "—"}</td>
                 <td>
                   <button className="btn btn-outline btn-sm" onClick={() => setAttachmentsFor(r.id)}>
@@ -372,7 +383,7 @@ function DocumentsTab({ propertyId }) {
           <tr key={d.id}>
             <td>{d.fileName}</td>
             <td>{d.description || "—"}</td>
-            <td>{formatDate(d.createdAt)}</td>
+            <td>{formatInstant(d.createdAt)}</td>
             <td>
               {d.downloadUrl ? (
                 <a className="btn btn-outline btn-sm" href={d.downloadUrl} target="_blank" rel="noreferrer">
@@ -431,8 +442,8 @@ function WarrantiesTab({ propertyId }) {
           <tr key={a.id}>
             <td>{a.name}</td>
             <td>{[a.make, a.model].filter(Boolean).join(" / ") || "—"}</td>
-            <td>{formatDate(a.installDate)}</td>
-            <td>{formatDate(a.warrantyExpiresAt)}</td>
+            <td>{formatCalendarDate(a.installDate)}</td>
+            <td>{formatCalendarDate(a.warrantyExpiresAt)}</td>
             <td>
               <span className={`badge ${a.warrantyStatus === "active" ? "badge-active" : "badge-cancelled"}`}>
                 {a.warrantyStatus}

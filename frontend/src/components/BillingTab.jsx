@@ -10,6 +10,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext.jsx";
+import { formatDate } from "../lib/dateFormat";
 
 function fmtMoney(cents) {
   const n = Number(cents) || 0;
@@ -573,7 +574,7 @@ function PayAppDetail({ projectId, payAppId, canManage, isClient, onBack, onChan
         <div>
           <h2 style={{ fontSize: "1.2rem", marginBottom: "0.2rem" }}>Pay Application #{payApp.applicationNumber}</h2>
           <span className="text-sm text-steel">
-            {payApp.periodStart ? new Date(payApp.periodStart).toLocaleDateString() : "?"} – {payApp.periodEnd ? new Date(payApp.periodEnd).toLocaleDateString() : "?"}
+            {payApp.periodStart ? formatDate(payApp.periodStart) : "?"} – {payApp.periodEnd ? formatDate(payApp.periodEnd) : "?"}
             {" · "}Retention {payApp.retentionPercent}%
           </span>
         </div>
@@ -944,7 +945,7 @@ export default function BillingTab({ projectId }) {
                 <tr key={pa.id} className="clickable" onClick={() => setOpenId(pa.id)}>
                   <td><strong>#{pa.applicationNumber}</strong></td>
                   <td className="text-sm">
-                    {pa.periodStart ? new Date(pa.periodStart).toLocaleDateString() : "?"} – {pa.periodEnd ? new Date(pa.periodEnd).toLocaleDateString() : "?"}
+                    {pa.periodStart ? formatDate(pa.periodStart) : "?"} – {pa.periodEnd ? formatDate(pa.periodEnd) : "?"}
                   </td>
                   <td><span className={`badge ${STATUS_BADGE[pa.status] || ""}`}>{pa.status}</span></td>
                   <td style={{ textAlign: "right" }}>{fmtMoney(pa.totals.totalCompletedAndStoredCents)}</td>

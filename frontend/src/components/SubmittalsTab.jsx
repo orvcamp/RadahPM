@@ -7,6 +7,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { api } from "../api/client";
+import { formatDate } from "../lib/dateFormat";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const inputStyle = { width: "100%", border: "1.5px solid var(--line)", borderRadius: 6, padding: "0.55rem 0.8rem", fontSize: "0.88rem" };
@@ -301,7 +302,7 @@ export default function SubmittalsTab({ projectId }) {
                     </td>
                     <td>{s.ballInCourtName || "—"}</td>
                     <td style={{ color: overdue ? "var(--red)" : "inherit", whiteSpace: "nowrap" }}>
-                      {s.dueDate ? new Date(s.dueDate).toLocaleDateString() : "—"}
+                      {s.dueDate ? formatDate(s.dueDate) : "—"}
                       {overdue && <div style={{ fontSize: "0.7rem", color: "var(--red)", fontWeight: 700 }}>OVERDUE</div>}
                     </td>
                     <td><span className={`badge ${statusBadgeClass(s)}`}>{statusText(s)}</span></td>

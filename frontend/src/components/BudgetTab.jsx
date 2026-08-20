@@ -9,6 +9,7 @@
 
 import { useEffect, useState, useCallback, Fragment } from "react";
 import { api } from "../api/client";
+import { formatDate } from "../lib/dateFormat";
 import EstimateImportModal from "./EstimateImportModal.jsx";
 
 // ---------- money helpers (UI works in dollars; API works in cents) ----------
@@ -638,7 +639,7 @@ function GroupRows({
                         <div key={x.id} className="flex-between" style={{ padding: "0.4rem 0", borderBottom: "1px solid var(--line)", gap: "0.5rem" }}>
                           <div style={{ fontSize: "0.84rem" }}>
                             <strong>{x.vendorName || "—"}</strong>{x.description ? ` · ${x.description}` : ""}
-                            {x.expenseDate && <span className="text-steel"> · {new Date(x.expenseDate).toLocaleDateString()}</span>}
+                            {x.expenseDate && <span className="text-steel"> · {formatDate(x.expenseDate)}</span>}
                           </div>
                           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                             <span style={{ fontSize: "0.84rem" }}>{fmtMoney(x.amountCents)}</span>

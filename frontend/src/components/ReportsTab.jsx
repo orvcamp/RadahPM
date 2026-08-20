@@ -7,6 +7,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { api } from "../api/client";
+import { formatDate } from "../lib/dateFormat";
 
 // Fallback used until /reports/types responds (or if that fetch fails) —
 // matches the 5 Construction report types exactly, so this is a no-op for
@@ -114,7 +115,7 @@ function StatusSummaryView({ data }) {
           <h3 style={{ fontSize: "0.95rem", textTransform: "uppercase", marginBottom: "0.7rem" }}>Daily Logs</h3>
           <div style={statGrid}>
             <Stat label="Total Logs" value={data.dailyLogs.total} />
-            <Stat label="Most Recent" value={data.dailyLogs.lastLogDate ? new Date(data.dailyLogs.lastLogDate).toLocaleDateString() : "—"} />
+            <Stat label="Most Recent" value={data.dailyLogs.lastLogDate ? formatDate(data.dailyLogs.lastLogDate) : "—"} />
           </div>
         </div>
       )}
@@ -224,7 +225,7 @@ function RfiLogView({ data }) {
               <td><strong>#{r.rfiNumber}</strong></td>
               <td>{r.subject}</td>
               <td><span className={`badge ${RFI_STATUS_BADGE[r.status] || ""}`}>{r.status}</span></td>
-              <td>{r.dueDate ? new Date(r.dueDate).toLocaleDateString() : "—"}</td>
+              <td>{r.dueDate ? formatDate(r.dueDate) : "—"}</td>
               <td>{r.assignedToName || "—"}</td>
               <td>{r.answeredByName || "—"}</td>
             </tr>
@@ -253,7 +254,7 @@ function SubmittalLogView({ data }) {
               <td>{s.specSection || "—"}</td>
               <td><span className={`badge ${SUBMITTAL_STATUS_BADGE[s.status] || ""}`}>{s.status.replace("_", " ")}</span></td>
               <td>{s.disposition ? s.disposition.replace(/_/g, " ") : "—"}</td>
-              <td>{s.dueDate ? new Date(s.dueDate).toLocaleDateString() : "—"}</td>
+              <td>{s.dueDate ? formatDate(s.dueDate) : "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -311,7 +312,7 @@ function DailyLogRollupView({ data, from, to, setFrom, setTo, onFilter }) {
             <tbody>
               {data.logs.map((l, i) => (
                 <tr key={i}>
-                  <td>{new Date(l.logDate).toLocaleDateString()}</td>
+                  <td>{formatDate(l.logDate)}</td>
                   <td>{l.weather || "—"}</td>
                   <td>{l.crewCount ?? "—"}</td>
                   <td>{l.weatherDelay ? "Yes" : "No"}</td>

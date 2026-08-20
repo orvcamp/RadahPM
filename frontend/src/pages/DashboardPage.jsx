@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
+import { formatDate } from "../lib/dateFormat";
 import { useAuth } from "../context/AuthContext.jsx";
 
 export default function DashboardPage() {
@@ -97,7 +98,7 @@ export default function DashboardPage() {
                         {!isFacilities && p.clientOrgName && <div className="text-sm text-steel">{p.clientOrgName}</div>}
                       </td>
                       <td><span className={`badge badge-${p.status}`}>{p.status.replace("_", " ")}</span></td>
-                      <td>{isFacilities ? (p.address || "—") : (p.targetEndDate ? new Date(p.targetEndDate).toLocaleDateString() : "—")}</td>
+                      <td>{isFacilities ? (p.address || "—") : (p.targetEndDate ? formatDate(p.targetEndDate) : "—")}</td>
                     </tr>
                   ))}
                 </tbody>

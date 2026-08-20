@@ -327,6 +327,7 @@ router.post("/projects/:projectId/daily-logs", requireAuth, async (req, res) => 
     // Best-effort weather auto-fill — never blocks or fails the log
     // creation itself (see weather.js header). Runs after COMMIT/outside
     // the transaction since it makes an external HTTP call.
+    console.log(`[radah-pm] weather: checking auto-fill for new log ${logId}, project ${req.params.projectId}, date ${req.body.logDate}`);
     await applyWeatherIfMissing(logId, req.params.projectId, req.body.logDate);
 
     const withName = await pool.query(

@@ -99,7 +99,7 @@ export default function PropertyScheduleTab({ propertyId, onNavigate }) {
             <tbody>
               {filtered.map((it) => (
                 <tr key={`${it.kind}-${it.id}`} className={onNavigate ? "clickable" : undefined} onClick={() => onNavigate && onNavigate(it.tab)}>
-                  <td>{new Date(it.date).toLocaleDateString()}</td>
+                  <td>{new Date(it.date).toLocaleDateString("en-US", { timeZone: "UTC" })}</td>
                   <td>{it.kind}</td>
                   <td><strong>{it.title}</strong></td>
                   <td><span className={`badge ${URGENCY_BADGE[it.urgency]}`}>{URGENCY_LABEL[it.urgency]}</span></td>

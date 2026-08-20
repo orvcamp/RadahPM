@@ -76,7 +76,7 @@ export default function GanttChart({ phases, tasks }) {
                     <div
                       className="gantt-milestone"
                       style={{ left: `${leftPct(start)}%` }}
-                      title={`${task.title} — ${start.toLocaleDateString()}`}
+                      title={`${task.title} — ${start.toLocaleDateString("en-US", { timeZone: "UTC" })}`}
                     />
                   ) : (
                     <div
@@ -85,7 +85,7 @@ export default function GanttChart({ phases, tasks }) {
                         left: `${leftPct(start)}%`,
                         width: `${Math.max(widthPct(start, end), 2)}%`,
                       }}
-                      title={`${task.title}: ${start.toLocaleDateString()} – ${end.toLocaleDateString()}`}
+                      title={`${task.title}: ${start.toLocaleDateString("en-US", { timeZone: "UTC" })} – ${end.toLocaleDateString("en-US", { timeZone: "UTC" })}`}
                     >
                       {task.status === "completed" ? "✓" : ""}
                     </div>

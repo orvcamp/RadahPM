@@ -6,6 +6,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { api } from "../api/client";
+import { formatDate } from "../lib/dateFormat";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const STATUS_BADGE = { open: "badge-in_progress", answered: "badge-active", closed: "badge-not_started" };
@@ -312,7 +313,7 @@ export default function RfisTab({ projectId }) {
                     </td>
                     <td>{rfi.assignedToName || "—"}</td>
                     <td style={{ color: overdue ? "var(--red)" : "inherit", whiteSpace: "nowrap" }}>
-                      {rfi.dueDate ? new Date(rfi.dueDate).toLocaleDateString() : "—"}
+                      {rfi.dueDate ? formatDate(rfi.dueDate) : "—"}
                       {overdue && <div style={{ fontSize: "0.7rem", color: "var(--red)", fontWeight: 700 }}>OVERDUE</div>}
                     </td>
                     <td><span className={`badge ${STATUS_BADGE[rfi.status] || ""}`}>{rfi.status}</span></td>

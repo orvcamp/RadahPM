@@ -6,9 +6,11 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext.jsx";
 
+// warrantyExpiresAt is a DATE column, not a real timestamp — UTC-pinned
+// to avoid a bare date rolling back a day in any browser west of UTC.
 function fmtDate(d) {
   if (!d) return "—";
-  return new Date(d).toLocaleDateString();
+  return new Date(d).toLocaleDateString("en-US", { timeZone: "UTC" });
 }
 
 function isExpiringSoon(dateStr) {

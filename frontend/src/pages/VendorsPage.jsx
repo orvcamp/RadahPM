@@ -8,7 +8,9 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext.jsx";
 
-function fmtDate(d) { return d ? new Date(d).toLocaleDateString() : "—"; }
+// insuranceExpiresAt is a DATE column, not a real timestamp — UTC-pinned
+// to avoid a bare date rolling back a day in any browser west of UTC.
+function fmtDate(d) { return d ? new Date(d).toLocaleDateString("en-US", { timeZone: "UTC" }) : "—"; }
 function isExpiringSoon(dateStr) {
   if (!dateStr) return false;
   const days = (new Date(dateStr) - new Date()) / 86400000;

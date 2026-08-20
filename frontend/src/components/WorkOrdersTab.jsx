@@ -14,7 +14,10 @@ const labelStyle = { display: "block", fontSize: "0.78rem", color: "var(--steel)
 const PRIORITY_COLORS = { low: "#6b7280", normal: "#2E6F7E", high: "#C9A227", urgent: "#B23B3B" };
 const STATUS_LABELS = { open: "Open", assigned: "Assigned", in_progress: "In Progress", completed: "Completed", cancelled: "Cancelled" };
 
-function fmtDate(d) { return d ? new Date(d).toLocaleDateString() : "—"; }
+// scheduledDate and nextDueDate are DATE columns, not real timestamps —
+// UTC-pinned to avoid a bare date rolling back a day in any browser west
+// of UTC. See src/lib/dateFormat.js for the fuller explanation.
+function fmtDate(d) { return d ? new Date(d).toLocaleDateString("en-US", { timeZone: "UTC" }) : "—"; }
 
 function NewWorkOrderModal({ propertyId, assets, onClose, onCreated }) {
   const [form, setForm] = useState({ title: "", description: "", assetId: "", priority: "normal", scheduledDate: "" });

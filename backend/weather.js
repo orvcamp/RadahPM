@@ -66,21 +66,31 @@ async function getProjectCoordinates(projectId) {
     [projectId]
   );
   const row = r.rows[0];
-  if (!row) return null;
+  if (!row) {
+    console.log(`[radah-pm] weather: project ${projectId} not found`);
+    return null;
+  }
   if (row.latitude != null && row.longitude != null) {
     return { latitude: Number(row.latitude), longitude: Number(row.longitude) };
   }
-  if (row.geocode_failed) return null; // already tried and failed — don't hammer the API on every log
+  if (row.geocode_failed) {
+    console.log(`[radah-pm] weather: project ${projectId} has a cached geocode failure (location: ${JSON.stringify(row.location)}) — skipping`);
+    return null; // already tried and failed — don't hammer the API on every log
+  }
   if (!row.location || !row.location.trim()) {
+    console.log(`[radah-pm] weather: project ${projectId} has no location text to geocode`);
     await pool.query("UPDATE projects SET geocode_failed = TRUE WHERE id = $1", [projectId]);
     return null;
   }
   try {
+    console.log(`[radah-pm] weather: geocoding project ${projectId} location "${row.location}"`);
     const coords = await geocodeText(row.location);
     if (!coords) {
+      console.log(`[radah-pm] weather: geocoding found no match for "${row.location}" — caching failure`);
       await pool.query("UPDATE projects SET geocode_failed = TRUE WHERE id = $1", [projectId]);
       return null;
     }
+    console.log(`[radah-pm] weather: geocoded "${row.location}" -> ${coords.latitude}, ${coords.longitude}`);
     await pool.query(
       "UPDATE projects SET latitude = $1, longitude = $2, geocoded_at = now(), geocode_failed = FALSE WHERE id = $3",
       [coords.latitude, coords.longitude, projectId]
@@ -105,11 +115,15 @@ async function fetchDailyWeather(latitude, longitude, dateStr) {
   const url =
     `${base}?latitude=${latitude}&longitude=${longitude}&start_date=${dateStr}&end_date=${dateStr}` +
     `&daily=${DAILY_PARAMS}&timezone=auto&temperature_unit=fahrenheit&windspeed_unit=mph&precipitation_unit=inch`;
+  console.log(`[radah-pm] weather: fetching ${base.includes("archive") ? "archive" : "forecast"} weather for ${dateStr} at ${latitude},${longitude}`);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Weather request failed (${res.status})`);
   const data = await res.json();
   const d = data.daily;
-  if (!d || !d.time || d.time.length === 0) return null;
+  if (!d || !d.time || d.time.length === 0) {
+    console.log(`[radah-pm] weather: API returned no daily data for ${dateStr}`);
+    return null;
+  }
   const code = d.weathercode ? d.weathercode[0] : null;
   return {
     weather: code != null && WMO_LABELS[code] ? WMO_LABELS[code] : null,
@@ -137,15 +151,27 @@ async function applyWeatherIfMissing(logId, projectId, logDate) {
       [logId]
     );
     const log = logRes.rows[0];
-    if (!log) return false;
+    if (!log) {
+      console.log(`[radah-pm] weather: log ${logId} not found`);
+      return false;
+    }
     const alreadyHasWeather = log.weather || log.temp_high != null || log.temp_low != null || log.precipitation || log.wind;
-    if (alreadyHasWeather) return false;
+    if (alreadyHasWeather) {
+      console.log(`[radah-pm] weather: log ${logId} already has weather entered, skipping auto-fill`);
+      return false;
+    }
 
     const coords = await getProjectCoordinates(projectId);
-    if (!coords) return false;
+    if (!coords) {
+      console.log(`[radah-pm] weather: no coordinates available for project ${projectId}, skipping log ${logId}`);
+      return false;
+    }
 
     const weather = await fetchDailyWeather(coords.latitude, coords.longitude, String(logDate).slice(0, 10));
-    if (!weather) return false;
+    if (!weather) {
+      console.log(`[radah-pm] weather: no weather data returned for log ${logId}`);
+      return false;
+    }
 
     await pool.query(
       `UPDATE daily_logs SET
@@ -155,6 +181,7 @@ async function applyWeatherIfMissing(logId, projectId, logDate) {
        WHERE id = $6`,
       [weather.weather, weather.tempHigh, weather.tempLow, weather.precipitation, weather.wind, logId]
     );
+    console.log(`[radah-pm] weather: auto-filled log ${logId} — ${weather.weather}, ${weather.tempHigh}/${weather.tempLow}, precip ${weather.precipitation}`);
     return true;
   } catch (err) {
     console.error("[radah-pm] weather auto-fill error:", err.message);

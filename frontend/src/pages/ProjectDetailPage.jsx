@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
+import { formatDate } from "../lib/dateFormat";
 import { useAuth } from "../context/AuthContext.jsx";
 import GanttChart from "../components/GanttChart.jsx";
 import TaskModal from "../components/TaskModal.jsx";
@@ -448,7 +449,7 @@ export default function ProjectDetailPage() {
                               {task.isMilestone && <span className="badge" style={{ background: "rgba(201,162,39,0.15)", color: "#8a6c14", marginLeft: "0.4rem" }}>milestone</span>}
                             </div>
                             <div className="text-sm text-steel" style={{ marginBottom: "0.3rem" }}>{task.assignedToName || "Unassigned"}</div>
-                            {task.dueDate && <div className="text-sm text-steel" style={{ marginBottom: "0.4rem" }}>Due {new Date(task.dueDate).toLocaleDateString()}</div>}
+                            {task.dueDate && <div className="text-sm text-steel" style={{ marginBottom: "0.4rem" }}>Due {formatDate(task.dueDate)}</div>}
                             {editable && (
                               <select
                                 value={task.status}
@@ -514,7 +515,7 @@ export default function ProjectDetailPage() {
                             <span className={`badge badge-${task.status}`}>{task.status.replace("_", " ")}</span>
                           )}
                         </td>
-                        <td>{task.dueDate ? new Date(task.dueDate).toLocaleDateString() : "—"}</td>
+                        <td>{task.dueDate ? formatDate(task.dueDate) : "—"}</td>
                         <td>
                           {canEditTasks && (
                             <div style={{ display: "flex", gap: "0.4rem" }}>
@@ -555,7 +556,7 @@ export default function ProjectDetailPage() {
                     <strong>{p.name}</strong>
                     {(p.startDate || p.endDate) && (
                       <span className="text-steel text-sm" style={{ marginLeft: "0.6rem" }}>
-                        {p.startDate ? new Date(p.startDate).toLocaleDateString() : "?"} – {p.endDate ? new Date(p.endDate).toLocaleDateString() : "?"}
+                        {p.startDate ? formatDate(p.startDate) : "?"} – {p.endDate ? formatDate(p.endDate) : "?"}
                       </span>
                     )}
                   </li>

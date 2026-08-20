@@ -9,7 +9,9 @@ import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext.jsx";
 
-function fmtDate(d) { return d ? new Date(d).toLocaleDateString() : "—"; }
+// startDate/endDate are DATE columns, not real timestamps — UTC-pinned to
+// avoid a bare date rolling back a day in any browser west of UTC.
+function fmtDate(d) { return d ? new Date(d).toLocaleDateString("en-US", { timeZone: "UTC" }) : "—"; }
 function fmtMoney(cents) {
   if (cents === null || cents === undefined) return "—";
   return "$" + (cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2 });

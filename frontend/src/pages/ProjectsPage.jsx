@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { formatDate } from "../lib/dateFormat";
 import { useAuth } from "../context/AuthContext.jsx";
 import { stageLabel } from "../config.js";
 
@@ -257,8 +258,8 @@ export default function ProjectsPage() {
                   <td><strong>{p.name}</strong><div className="text-sm text-steel" style={{ marginTop: 2 }}>Stage: {stageLabel(p.stage, user.orgVertical)}</div></td>
                   <td>{p.clientOrgName || "—"}</td>
                   <td><span className={`badge badge-${p.status}`}>{p.status.replace("_", " ")}</span></td>
-                  <td>{p.startDate ? new Date(p.startDate).toLocaleDateString() : "—"}</td>
-                  <td>{p.targetEndDate ? new Date(p.targetEndDate).toLocaleDateString() : "—"}</td>
+                  <td>{p.startDate ? formatDate(p.startDate) : "—"}</td>
+                  <td>{p.targetEndDate ? formatDate(p.targetEndDate) : "—"}</td>
                 </tr>
               ))}
             </tbody>
