@@ -15,11 +15,14 @@ const pool = require("../db/pool");
 const { requireAuth, requireRole, isInternal } = require("../middleware/auth");
 const { userCanAccessProject, resourceProjectId } = require("./projects");
 const { requireModule } = require("../orgModules");
-const { formatDate } = require("../dateFormat");
+const { formatDate, formatDateTime } = require("../dateFormat");
 const { notifyProject } = require("../notify");
 const r2 = require("../db/r2");
+const mail = require("../mail");
+const { pdfHeader, pdfSection, pdfFact, renderPdfBuffer } = require("../pdfHelpers");
 
 const router = express.Router();
+const APP_NAME = process.env.APP_NAME || "MangoDoe";
 
 function guardProject(req, res, next) {
   userCanAccessProject(req.user, req.params.projectId)
@@ -356,4 +359,113 @@ router.delete("/rfi-documents/:id", requireAuth, requireModule("rfis"), async (r
   }
 });
 
-module.exports = router;
+// ============================================================
+// EMAIL AN RFI TO RECIPIENTS
+// POST /api/projects/:projectId/rfis/:rfiId/email
+// Body: { recipients: string[], note?: string }
+// ============================================================
+router.post("/projects/:projectId/rfis/:rfiId/email", requireAuth, requireModule("rfis"), guardProject, async (req, res) => {
+  if (!mail.isConfigured) {
+    return res.status(503).json({ error: "Email is not set up on the server yet. Please contact your administrator." });
+  }
+  const { recipients, note } = req.body || {};
+  const list = Array.isArray(recipients) ? recipients.map((e) => String(e).trim()).filter(Boolean) : [];
+  if (list.length === 0) return res.status(400).json({ error: "At least one recipient email is required." });
+  const valid = list.filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+  if (valid.length === 0) return res.status(400).json({ error: "None of the recipient addresses look valid." });
+
+  try {
+    const rowRes = await pool.query(
+      `SELECT r.*, p.name AS project_name,
+              au.full_name AS assigned_to_name, anu.full_name AS answered_by_name
+         FROM rfis r
+         JOIN projects p ON p.id = r.project_id
+         LEFT JOIN users au ON au.id = r.assigned_to
+         LEFT JOIN users anu ON anu.id = r.answered_by
+        WHERE r.id = $1 AND r.project_id = $2`,
+      [req.params.rfiId, req.params.projectId]
+    );
+    const rfi = rowRes.rows[0];
+    if (!rfi) return res.status(404).json({ error: "RFI not found." });
+
+    const docsRes = await pool.query(
+      `SELECT d.storage_key, d.file_name, d.content_type
+         FROM rfi_documents rd JOIN documents d ON d.id = rd.document_id
+        WHERE rd.rfi_id = $1`,
+      [req.params.rfiId]
+    );
+
+    const pdfBuffer = await renderPdfBuffer((doc) => {
+      pdfHeader(doc, `RFI #${rfi.rfi_number}`, rfi.project_name, [rfi.subject]);
+      pdfFact(doc, "Status", rfi.status);
+      pdfFact(doc, "Due Date", rfi.due_date ? formatDate(rfi.due_date) : null);
+      pdfFact(doc, "Assigned To", rfi.assigned_to_name);
+      doc.moveDown(0.4);
+      pdfSection(doc, "Question", rfi.question);
+      pdfSection(doc, "Answer", rfi.answer);
+      if (rfi.answer) {
+        pdfFact(doc, "Answered By", rfi.answered_by_name);
+        pdfFact(doc, "Answered At", rfi.answered_at ? formatDateTime(rfi.answered_at) : null);
+      }
+      if (docsRes.rows.length > 0) {
+        pdfSection(doc, "Attachments", `${docsRes.rows.length} file(s) attached — view them in ${APP_NAME}.`);
+      }
+    });
+
+    const attachmentLinks = [];
+    for (const d of docsRes.rows) {
+      if (r2.isConfigured) {
+        try {
+          const isViewable = (d.content_type || "").startsWith("image/") || (d.content_type || "").startsWith("video/");
+          const url = isViewable ? await r2.getViewUrl(d.storage_key, d.content_type) : await r2.getDownloadUrl(d.storage_key, d.file_name);
+          attachmentLinks.push({ name: d.file_name, url });
+        } catch { /* skip a broken link */ }
+      }
+    }
+
+    const esc = mail.escapeHtml;
+    const noteHtml = note && note.trim()
+      ? `<p style="margin:0 0 16px;padding:12px;background:#f7f6f2;border-left:3px solid #C9A227;">${esc(note.trim()).replace(/\n/g, "<br>")}</p>`
+      : "";
+    const attachmentsHtml = attachmentLinks.length
+      ? `<p style="margin:16px 0 6px;color:#6b7280;">Attachments:</p><ul style="margin:0 0 16px;padding-left:18px;">${attachmentLinks.map((a) => `<li><a href="${a.url}">${esc(a.name)}</a></li>`).join("")}</ul><p style="font-size:12px;color:#9ca3af;">Links expire after a short time.</p>`
+      : "";
+    const row = (label, val) => (val ? `<tr><td style="padding:6px 12px 6px 0;color:#6b7280;vertical-align:top;white-space:nowrap;">${esc(label)}</td><td style="padding:6px 0;">${esc(String(val)).replace(/\n/g, "<br>")}</td></tr>` : "");
+
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;">
+        <h2 style="margin:0 0 4px;">RFI #${rfi.rfi_number} — ${esc(rfi.project_name)}</h2>
+        <p style="margin:0 0 16px;color:#6b7280;">${esc(rfi.subject)}</p>
+        ${noteHtml}
+        <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          ${row("Status", rfi.status)}
+          ${row("Due Date", rfi.due_date ? formatDate(rfi.due_date) : null)}
+          ${row("Assigned To", rfi.assigned_to_name)}
+          ${row("Question", rfi.question)}
+          ${row("Answer", rfi.answer)}
+          ${row("Answered By", rfi.answer ? rfi.answered_by_name : null)}
+        </table>
+        ${attachmentsHtml}
+      </div>`;
+
+    await mail.send({
+      to: valid,
+      subject: `RFI #${rfi.rfi_number} — ${rfi.project_name} — ${rfi.subject}`,
+      html,
+      replyTo: req.user.email,
+      attachments: [
+        {
+          filename: `RFI ${rfi.rfi_number} - ${rfi.project_name}.pdf`.replace(/[/\\?%*:|"<>]/g, "-"),
+          content: pdfBuffer,
+        },
+      ],
+    });
+
+    res.json({ message: `Email sent to ${valid.length} recipient(s).` });
+  } catch (err) {
+    console.error("[radah-pm] email rfi error:", err);
+    res.status(500).json({ error: "Something went wrong sending the email." });
+  }
+});
+
+

@@ -8,6 +8,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { api } from "../api/client";
 import { formatDate } from "../lib/dateFormat";
 import { useAuth } from "../context/AuthContext.jsx";
+import EmailRecordModal from "./EmailRecordModal.jsx";
 
 const STATUS_BADGE = { open: "badge-in_progress", answered: "badge-active", closed: "badge-not_started" };
 const inputStyle = { width: "100%", border: "1.5px solid var(--line)", borderRadius: 6, padding: "0.55rem 0.8rem", fontSize: "0.88rem" };
@@ -249,6 +250,7 @@ export default function RfisTab({ projectId }) {
   const [modal, setModal] = useState(null);       // create/edit
   const [answerModal, setAnswerModal] = useState(null);
   const [attachModal, setAttachModal] = useState(null);
+  const [emailModal, setEmailModal] = useState(null);
   const [busyId, setBusyId] = useState(null);
 
   const load = useCallback(async () => {
@@ -320,6 +322,7 @@ export default function RfisTab({ projectId }) {
                     <td>
                       <div style={{ display: "flex", gap: "0.4rem", justifyContent: "flex-end", flexWrap: "wrap" }}>
                         <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => setAttachModal(rfi)}>📎{rfi.attachments && rfi.attachments.length ? ` (${rfi.attachments.length})` : ""}</button>
+                        <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => setEmailModal(rfi)}>Email</button>
                         {canAnswer && rfi.status === "open" && <button className="btn btn-gold btn-sm" disabled={busy} onClick={() => setAnswerModal(rfi)}>Answer</button>}
                         {canAnswer && rfi.status !== "closed" && <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => transition(rfi, "close", `Close RFI #${rfi.rfiNumber}?`)}>Close</button>}
                         {canAnswer && rfi.status !== "open" && <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => transition(rfi, "reopen")}>Reopen</button>}
@@ -343,6 +346,15 @@ export default function RfisTab({ projectId }) {
       )}
       {attachModal !== null && (
         <AttachmentsModal projectId={projectId} rfi={attachModal} onClose={() => setAttachModal(null)} onChanged={() => load()} />
+      )}
+      {emailModal !== null && (
+        <EmailRecordModal
+          title="Email RFI"
+          subtitle={`RFI #${emailModal.rfiNumber} — ${emailModal.subject} · pre-filled with the project team — edit as needed.`}
+          projectId={projectId}
+          endpoint={`/projects/${projectId}/rfis/${emailModal.id}/email`}
+          onClose={() => setEmailModal(null)}
+        />
       )}
     </div>
   );

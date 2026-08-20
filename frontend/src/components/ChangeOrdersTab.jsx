@@ -8,6 +8,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext.jsx";
+import EmailRecordModal from "./EmailRecordModal.jsx";
 
 function fmtSigned(cents) {
   const n = Number(cents) || 0;
@@ -224,6 +225,7 @@ export default function ChangeOrdersTab({ projectId }) {
   const [error, setError] = useState("");
   const [modal, setModal] = useState(null); // null | {} | changeOrder
   const [attachModal, setAttachModal] = useState(null); // null | changeOrder
+  const [emailModal, setEmailModal] = useState(null); // null | changeOrder
   const [busyId, setBusyId] = useState(null);
 
   const load = useCallback(async () => {
@@ -327,6 +329,7 @@ export default function ChangeOrdersTab({ projectId }) {
                         <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => setAttachModal(co)}>
                           📎 Files{co.attachments && co.attachments.length ? ` (${co.attachments.length})` : ""}
                         </button>
+                        <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => setEmailModal(co)}>Email</button>
                         {canDecide && (
                           <>
                             <button className="btn btn-gold btn-sm" disabled={busy} onClick={() => transition(co, "approve")}>Approve</button>
@@ -372,6 +375,15 @@ export default function ChangeOrdersTab({ projectId }) {
           canAttach={canAttach}
           onClose={() => setAttachModal(null)}
           onChanged={() => load()}
+        />
+      )}
+      {emailModal !== null && (
+        <EmailRecordModal
+          title="Email Change Order"
+          subtitle={`Change Order #${emailModal.coNumber} — ${emailModal.title} · pre-filled with the project team — edit as needed.`}
+          projectId={projectId}
+          endpoint={`/change-orders/${emailModal.id}/email`}
+          onClose={() => setEmailModal(null)}
         />
       )}
     </div>

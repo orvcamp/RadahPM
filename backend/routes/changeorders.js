@@ -25,9 +25,13 @@ const { requireAuth, requireRole, isInternal } = require("../middleware/auth");
 const { userCanAccessProject, resourceProjectId } = require("./projects");
 const { requireModule } = require("../orgModules");
 const r2 = require("../db/r2");
+const mail = require("../mail");
+const { formatDate, formatDateTime } = require("../dateFormat");
+const { pdfHeader, pdfSection, pdfFact, renderPdfBuffer } = require("../pdfHelpers");
 const { notifyProject } = require("../notify");
 
 const router = express.Router();
+const APP_NAME = process.env.APP_NAME || "MangoDoe";
 
 // --- org-isolation guards (Phase 3 A2) ---
 function guardProject(req, res, next) {
@@ -627,6 +631,114 @@ router.delete("/change-order-documents/:id", requireAuth, async (req, res) => {
   } catch (err) {
     console.error("[radah-pm] delete CO attachment error:", err);
     res.status(500).json({ error: "Something went wrong." });
+  }
+});
+
+// ============================================================
+// EMAIL A CHANGE ORDER TO RECIPIENTS
+// POST /api/change-orders/:id/email
+// Body: { recipients: string[], note?: string }
+// ============================================================
+router.post("/change-orders/:id/email", requireAuth, guardResource("change_orders"), async (req, res) => {
+  if (!mail.isConfigured) {
+    return res.status(503).json({ error: "Email is not set up on the server yet. Please contact your administrator." });
+  }
+  const { recipients, note } = req.body || {};
+  const list = Array.isArray(recipients) ? recipients.map((e) => String(e).trim()).filter(Boolean) : [];
+  if (list.length === 0) return res.status(400).json({ error: "At least one recipient email is required." });
+  const valid = list.filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+  if (valid.length === 0) return res.status(400).json({ error: "None of the recipient addresses look valid." });
+
+  try {
+    const rowRes = await pool.query(
+      `SELECT co.*, p.name AS project_name, c.name AS category_name,
+              su.full_name AS submitted_by_name, du.full_name AS decided_by_name
+         FROM change_orders co
+         JOIN projects p ON p.id = co.project_id
+         LEFT JOIN budget_categories c ON c.id = co.category_id
+         LEFT JOIN users su ON su.id = co.submitted_by
+         LEFT JOIN users du ON du.id = co.decided_by
+        WHERE co.id = $1`,
+      [req.params.id]
+    );
+    const co = rowRes.rows[0];
+    if (!co) return res.status(404).json({ error: "Change order not found." });
+
+    const docsRes = await pool.query(
+      `SELECT d.storage_key, d.file_name, d.content_type
+         FROM change_order_documents cod JOIN documents d ON d.id = cod.document_id
+        WHERE cod.change_order_id = $1`,
+      [req.params.id]
+    );
+
+    const titleLabel = `Change Order #${co.co_number}`;
+    const costFormatted = `${co.cost_impact_cents < 0 ? "-" : ""}$${Math.abs(Number(co.cost_impact_cents) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+
+    const pdfBuffer = await renderPdfBuffer((doc) => {
+      pdfHeader(doc, titleLabel, co.project_name, [co.title]);
+      pdfFact(doc, "Status", co.status);
+      pdfFact(doc, "Cost Impact", costFormatted);
+      pdfFact(doc, "Budget Category", co.category_name);
+      doc.moveDown(0.4);
+      pdfSection(doc, "Description", co.description);
+      if (co.submitted_at) pdfFact(doc, "Submitted By", `${co.submitted_by_name || "—"} on ${formatDateTime(co.submitted_at)}`);
+      if (co.decided_at) pdfFact(doc, "Decided By", `${co.decided_by_name || "—"} on ${formatDateTime(co.decided_at)}`);
+      if (docsRes.rows.length > 0) {
+        pdfSection(doc, "Attachments", `${docsRes.rows.length} file(s) attached — view them in ${APP_NAME}.`);
+      }
+    });
+
+    const attachmentLinks = [];
+    for (const d of docsRes.rows) {
+      if (r2.isConfigured) {
+        try {
+          const isViewable = (d.content_type || "").startsWith("image/") || (d.content_type || "").startsWith("video/");
+          const url = isViewable ? await r2.getViewUrl(d.storage_key, d.content_type) : await r2.getDownloadUrl(d.storage_key, d.file_name);
+          attachmentLinks.push({ name: d.file_name, url });
+        } catch { /* skip a broken link */ }
+      }
+    }
+
+    const esc = mail.escapeHtml;
+    const noteHtml = note && note.trim()
+      ? `<p style="margin:0 0 16px;padding:12px;background:#f7f6f2;border-left:3px solid #C9A227;">${esc(note.trim()).replace(/\n/g, "<br>")}</p>`
+      : "";
+    const attachmentsHtml = attachmentLinks.length
+      ? `<p style="margin:16px 0 6px;color:#6b7280;">Attachments:</p><ul style="margin:0 0 16px;padding-left:18px;">${attachmentLinks.map((a) => `<li><a href="${a.url}">${esc(a.name)}</a></li>`).join("")}</ul><p style="font-size:12px;color:#9ca3af;">Links expire after a short time.</p>`
+      : "";
+    const row = (label, val) => (val ? `<tr><td style="padding:6px 12px 6px 0;color:#6b7280;vertical-align:top;white-space:nowrap;">${esc(label)}</td><td style="padding:6px 0;">${esc(String(val)).replace(/\n/g, "<br>")}</td></tr>` : "");
+
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;">
+        <h2 style="margin:0 0 4px;">${titleLabel} — ${esc(co.project_name)}</h2>
+        <p style="margin:0 0 16px;color:#6b7280;">${esc(co.title)}</p>
+        ${noteHtml}
+        <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          ${row("Status", co.status)}
+          ${row("Cost Impact", costFormatted)}
+          ${row("Budget Category", co.category_name)}
+          ${row("Description", co.description)}
+        </table>
+        ${attachmentsHtml}
+      </div>`;
+
+    await mail.send({
+      to: valid,
+      subject: `${titleLabel} — ${co.project_name} — ${co.title}`,
+      html,
+      replyTo: req.user.email,
+      attachments: [
+        {
+          filename: `${titleLabel} - ${co.project_name}.pdf`.replace(/[/\\?%*:|"<>]/g, "-"),
+          content: pdfBuffer,
+        },
+      ],
+    });
+
+    res.json({ message: `Email sent to ${valid.length} recipient(s).` });
+  } catch (err) {
+    console.error("[radah-pm] email change order error:", err);
+    res.status(500).json({ error: "Something went wrong sending the email." });
   }
 });
 

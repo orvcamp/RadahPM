@@ -19,8 +19,12 @@ const { userCanAccessProject, resourceProjectId } = require("./projects");
 const { requireModule } = require("../orgModules");
 const { notifyProject } = require("../notify");
 const r2 = require("../db/r2");
+const mail = require("../mail");
+const { formatDate, formatDateTime } = require("../dateFormat");
+const { pdfHeader, pdfSection, pdfFact, renderPdfBuffer } = require("../pdfHelpers");
 
 const router = express.Router();
+const APP_NAME = process.env.APP_NAME || "MangoDoe";
 
 const DISPOSITIONS = ["approved", "approved_as_noted", "revise_resubmit", "rejected"];
 
@@ -357,6 +361,115 @@ router.delete("/submittal-documents/:id", requireAuth, requireModule("submittals
   } catch (err) {
     console.error("[radah-pm] delete submittal attachment error:", err);
     res.status(500).json({ error: "Something went wrong." });
+  }
+});
+
+// ============================================================
+// EMAIL A SUBMITTAL TO RECIPIENTS
+// POST /api/projects/:projectId/submittals/:subId/email
+// Body: { recipients: string[], note?: string }
+// ============================================================
+router.post("/projects/:projectId/submittals/:subId/email", requireAuth, requireModule("submittals"), guardProject, async (req, res) => {
+  if (!mail.isConfigured) {
+    return res.status(503).json({ error: "Email is not set up on the server yet. Please contact your administrator." });
+  }
+  const { recipients, note } = req.body || {};
+  const list = Array.isArray(recipients) ? recipients.map((e) => String(e).trim()).filter(Boolean) : [];
+  if (list.length === 0) return res.status(400).json({ error: "At least one recipient email is required." });
+  const valid = list.filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+  if (valid.length === 0) return res.status(400).json({ error: "None of the recipient addresses look valid." });
+
+  try {
+    const rowRes = await pool.query(
+      `SELECT s.*, p.name AS project_name,
+              bic.full_name AS ball_in_court_name, rv.full_name AS reviewed_by_name
+         FROM submittals s
+         JOIN projects p ON p.id = s.project_id
+         LEFT JOIN users bic ON bic.id = s.ball_in_court
+         LEFT JOIN users rv ON rv.id = s.reviewed_by
+        WHERE s.id = $1 AND s.project_id = $2`,
+      [req.params.subId, req.params.projectId]
+    );
+    const sub = rowRes.rows[0];
+    if (!sub) return res.status(404).json({ error: "Submittal not found." });
+
+    const docsRes = await pool.query(
+      `SELECT d.storage_key, d.file_name, d.content_type
+         FROM submittal_documents sd JOIN documents d ON d.id = sd.document_id
+        WHERE sd.submittal_id = $1`,
+      [req.params.subId]
+    );
+
+    const titleLabel = `Submittal #${sub.submittal_number}${sub.revision > 0 ? `.${sub.revision}` : ""}`;
+
+    const pdfBuffer = await renderPdfBuffer((doc) => {
+      pdfHeader(doc, titleLabel, sub.project_name, [sub.title, sub.spec_section ? `Spec Section ${sub.spec_section}` : null]);
+      pdfFact(doc, "Status", sub.status);
+      pdfFact(doc, "Disposition", sub.disposition);
+      pdfFact(doc, "Due Date", sub.due_date ? formatDate(sub.due_date) : null);
+      pdfFact(doc, "Ball In Court", sub.ball_in_court_name);
+      doc.moveDown(0.4);
+      pdfSection(doc, "Description", sub.description);
+      pdfSection(doc, "Review Notes", sub.review_notes);
+      if (sub.reviewed_at) pdfFact(doc, "Reviewed By", `${sub.reviewed_by_name || "—"} on ${formatDateTime(sub.reviewed_at)}`);
+      if (docsRes.rows.length > 0) {
+        pdfSection(doc, "Attachments", `${docsRes.rows.length} file(s) attached — view them in ${APP_NAME}.`);
+      }
+    });
+
+    const attachmentLinks = [];
+    for (const d of docsRes.rows) {
+      if (r2.isConfigured) {
+        try {
+          const isViewable = (d.content_type || "").startsWith("image/") || (d.content_type || "").startsWith("video/");
+          const url = isViewable ? await r2.getViewUrl(d.storage_key, d.content_type) : await r2.getDownloadUrl(d.storage_key, d.file_name);
+          attachmentLinks.push({ name: d.file_name, url });
+        } catch { /* skip a broken link */ }
+      }
+    }
+
+    const esc = mail.escapeHtml;
+    const noteHtml = note && note.trim()
+      ? `<p style="margin:0 0 16px;padding:12px;background:#f7f6f2;border-left:3px solid #C9A227;">${esc(note.trim()).replace(/\n/g, "<br>")}</p>`
+      : "";
+    const attachmentsHtml = attachmentLinks.length
+      ? `<p style="margin:16px 0 6px;color:#6b7280;">Attachments:</p><ul style="margin:0 0 16px;padding-left:18px;">${attachmentLinks.map((a) => `<li><a href="${a.url}">${esc(a.name)}</a></li>`).join("")}</ul><p style="font-size:12px;color:#9ca3af;">Links expire after a short time.</p>`
+      : "";
+    const row = (label, val) => (val ? `<tr><td style="padding:6px 12px 6px 0;color:#6b7280;vertical-align:top;white-space:nowrap;">${esc(label)}</td><td style="padding:6px 0;">${esc(String(val)).replace(/\n/g, "<br>")}</td></tr>` : "");
+
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;">
+        <h2 style="margin:0 0 4px;">${titleLabel} — ${esc(sub.project_name)}</h2>
+        <p style="margin:0 0 16px;color:#6b7280;">${esc(sub.title)}</p>
+        ${noteHtml}
+        <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          ${row("Status", sub.status)}
+          ${row("Disposition", sub.disposition)}
+          ${row("Due Date", sub.due_date ? formatDate(sub.due_date) : null)}
+          ${row("Ball In Court", sub.ball_in_court_name)}
+          ${row("Description", sub.description)}
+          ${row("Review Notes", sub.review_notes)}
+        </table>
+        ${attachmentsHtml}
+      </div>`;
+
+    await mail.send({
+      to: valid,
+      subject: `${titleLabel} — ${sub.project_name} — ${sub.title}`,
+      html,
+      replyTo: req.user.email,
+      attachments: [
+        {
+          filename: `${titleLabel} - ${sub.project_name}.pdf`.replace(/[/\\?%*:|"<>]/g, "-"),
+          content: pdfBuffer,
+        },
+      ],
+    });
+
+    res.json({ message: `Email sent to ${valid.length} recipient(s).` });
+  } catch (err) {
+    console.error("[radah-pm] email submittal error:", err);
+    res.status(500).json({ error: "Something went wrong sending the email." });
   }
 });
 

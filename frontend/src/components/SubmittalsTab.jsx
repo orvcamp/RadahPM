@@ -9,6 +9,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { api } from "../api/client";
 import { formatDate } from "../lib/dateFormat";
 import { useAuth } from "../context/AuthContext.jsx";
+import EmailRecordModal from "./EmailRecordModal.jsx";
 
 const inputStyle = { width: "100%", border: "1.5px solid var(--line)", borderRadius: 6, padding: "0.55rem 0.8rem", fontSize: "0.88rem" };
 const labelStyle = { display: "block", fontSize: "0.78rem", color: "var(--steel)", marginBottom: "0.3rem", textTransform: "uppercase", letterSpacing: "0.03em" };
@@ -232,6 +233,7 @@ export default function SubmittalsTab({ projectId }) {
   const [modal, setModal] = useState(null);
   const [returnModal, setReturnModal] = useState(null);
   const [attachModal, setAttachModal] = useState(null);
+  const [emailModal, setEmailModal] = useState(null);
   const [busyId, setBusyId] = useState(null);
 
   const load = useCallback(async () => {
@@ -309,6 +311,7 @@ export default function SubmittalsTab({ projectId }) {
                     <td>
                       <div style={{ display: "flex", gap: "0.4rem", justifyContent: "flex-end", flexWrap: "wrap" }}>
                         <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => setAttachModal(s)}>📎{s.attachments && s.attachments.length ? ` (${s.attachments.length})` : ""}</button>
+                        <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => setEmailModal(s)}>Email</button>
                         {canSubmit && s.status === "draft" && <button className="btn btn-gold btn-sm" disabled={busy} onClick={() => transition(s, "submit")}>Submit</button>}
                         {canReview && s.status === "submitted" && <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => transition(s, "start_review")}>Start Review</button>}
                         {canReview && (s.status === "submitted" || s.status === "under_review") && <button className="btn btn-gold btn-sm" disabled={busy} onClick={() => setReturnModal(s)}>Return</button>}
@@ -329,6 +332,15 @@ export default function SubmittalsTab({ projectId }) {
       {modal !== null && <SubmittalModal projectId={projectId} members={members} submittal={modal.id ? modal : null} onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
       {returnModal !== null && <ReturnModal submittal={returnModal} dispositions={dispositions} onClose={() => setReturnModal(null)} onSaved={() => { setReturnModal(null); load(); }} />}
       {attachModal !== null && <AttachmentsModal projectId={projectId} submittal={attachModal} onClose={() => setAttachModal(null)} onChanged={() => load()} />}
+      {emailModal !== null && (
+        <EmailRecordModal
+          title="Email Submittal"
+          subtitle={`Submittal #${emailModal.submittalNumber}${emailModal.revision ? `.${emailModal.revision}` : ""} — ${emailModal.title} · pre-filled with the project team — edit as needed.`}
+          projectId={projectId}
+          endpoint={`/projects/${projectId}/submittals/${emailModal.id}/email`}
+          onClose={() => setEmailModal(null)}
+        />
+      )}
     </div>
   );
 }
