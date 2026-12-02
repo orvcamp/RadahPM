@@ -411,6 +411,75 @@ function AssignPmScheduleModal({ schedule, staff, vendors, onClose, onSaved }) {
   );
 }
 
+// Edit a PM schedule's title, description, interval and next due date.
+// nextDueDate is a DATE column: keep it as a bare YYYY-MM-DD string.
+function EditPmScheduleModal({ schedule, onClose, onSaved }) {
+  const [form, setForm] = useState({
+    title: schedule.title || "",
+    description: schedule.description || "",
+    intervalDays: schedule.intervalDays ? String(schedule.intervalDays) : "",
+    nextDueDate: schedule.nextDueDate ? String(schedule.nextDueDate).slice(0, 10) : "",
+  });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setError("");
+    if (!form.title.trim()) return setError("Title is required.");
+    if (!form.nextDueDate) return setError("A next due date is required.");
+    setSaving(true);
+    try {
+      const data = await api.patch(`/pm-schedules/${schedule.id}`, {
+        title: form.title.trim(),
+        description: form.description,
+        intervalDays: form.intervalDays ? Number(form.intervalDays) : null,
+        nextDueDate: form.nextDueDate,
+      });
+      onSaved(data.pmSchedule);
+    } catch (err) {
+      setError(err.message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3 style={{ fontSize: "1.1rem", textTransform: "uppercase" }}>Edit PM Schedule</h3>
+          <button className="modal-close" onClick={onClose}>&times;</button>
+        </div>
+        {error && <div className="error-msg">{error}</div>}
+        <form onSubmit={submit}>
+          <div className="field">
+            <label>Title *</label>
+            <input required value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} />
+          </div>
+          <div className="field">
+            <label>Description</label>
+            <textarea rows={3} value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
+          </div>
+          <div className="form-grid">
+            <div className="field">
+              <label>Repeats Every (days)</label>
+              <input type="number" min="1" value={form.intervalDays} onChange={(e) => setForm((f) => ({ ...f, intervalDays: e.target.value }))} />
+            </div>
+            <div className="field">
+              <label>Next Due Date *</label>
+              <input required type="date" value={form.nextDueDate} onChange={(e) => setForm((f) => ({ ...f, nextDueDate: e.target.value }))} />
+            </div>
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem", marginTop: "1rem" }}>
+            <button type="button" className="btn btn-outline" onClick={onClose} disabled={saving}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "Saving..." : "Save Changes"}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function WorkOrdersTab({ propertyId }) {
   const { user } = useAuth();
   const canManage = user.role === "admin" || user.role === "staff";
@@ -425,6 +494,7 @@ export default function WorkOrdersTab({ propertyId }) {
   const [showNewPM, setShowNewPM] = useState(false);
   const [detailWO, setDetailWO] = useState(null);
   const [assignPM, setAssignPM] = useState(null);
+  const [editPM, setEditPM] = useState(null);
   const [busyId, setBusyId] = useState(null);
 
   function load() {
@@ -454,6 +524,19 @@ export default function WorkOrdersTab({ propertyId }) {
       // Reload schedules to pick up the advanced next_due_date.
       const pm = await api.get(`/properties/${propertyId}/pm-schedules`);
       setPmSchedules(pm.pmSchedules);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteSchedule(s) {
+    if (!confirm(`Delete the PM schedule "${s.title}"? Work orders it already created are kept.`)) return;
+    setBusyId(s.id);
+    try {
+      await api.delete(`/pm-schedules/${s.id}`);
+      setPmSchedules((prev) => prev.filter((x) => x.id !== s.id));
     } catch (err) {
       alert(err.message);
     } finally {
@@ -515,7 +598,9 @@ export default function WorkOrdersTab({ propertyId }) {
                         <td>{fmtDate(s.nextDueDate)} {due && <span className="badge badge-on_hold" style={{ marginLeft: 6 }}>due</span>}</td>
                         <td>
                           <button className="btn btn-outline btn-sm" onClick={() => setAssignPM(s)} style={{ marginRight: 6 }}>Assign</button>
-                          <button className="btn btn-outline btn-sm" disabled={busyId === s.id} onClick={() => generateNow(s.id)}>{busyId === s.id ? "Generating…" : "Generate Now"}</button>
+                          <button className="btn btn-outline btn-sm" onClick={() => setEditPM(s)} style={{ marginRight: 6 }}>Edit</button>
+                          <button className="btn btn-outline btn-sm" disabled={busyId === s.id} onClick={() => generateNow(s.id)} style={{ marginRight: 6 }}>{busyId === s.id ? "Working…" : "Generate Now"}</button>
+                          <button className="btn btn-outline btn-sm" disabled={busyId === s.id} onClick={() => deleteSchedule(s)} style={{ color: "var(--red)" }}>Delete</button>
                         </td>
                       </tr>
                     );
@@ -567,6 +652,16 @@ export default function WorkOrdersTab({ propertyId }) {
           onClose={() => setAssignPM(null)}
           onSaved={(saved) => {
             setAssignPM(null);
+            setPmSchedules((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
+          }}
+        />
+      )}
+      {editPM && (
+        <EditPmScheduleModal
+          schedule={editPM}
+          onClose={() => setEditPM(null)}
+          onSaved={(saved) => {
+            setEditPM(null);
             setPmSchedules((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
           }}
         />
